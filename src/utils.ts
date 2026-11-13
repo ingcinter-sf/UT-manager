@@ -1,6 +1,14 @@
 import * as pdfjsLib from 'pdfjs-dist';
+import * as XLSX from 'xlsx';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { DetailStatus, EnsayoRow, ReportData } from './types';
+import {
+  CaratulaConfig,
+  DetailStatus,
+  EnsayoRow,
+  ObraItem,
+  PiezaItem,
+  ReportData,
+} from './types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -311,4 +319,180 @@ export const calculateGananciaExploracion = (
   if (!referencia && !transferencia && !barrido) return '';
   const total = valR + valT + valB;
   return Number.isInteger(total) ? total.toString() : total.toFixed(1);
+};
+
+export const buildReportForPieza = (
+  obra: ObraItem,
+  caratula: CaratulaConfig,
+  pieza: PiezaItem,
+  baseBlankReport: ReportData
+): ReportData => {
+  if (pieza.reportData) {
+    return {
+      ...pieza.reportData,
+      obra: obra.nombre,
+      caratula: caratula.letra,
+      identificacionPieza: pieza.identificacion,
+      descripcionPieza: pieza.descripcion || pieza.reportData.descripcionPieza,
+      ensayoNumero: pieza.ensayoNumero || pieza.reportData.ensayoNumero,
+    };
+  }
+
+  return {
+    ...baseBlankReport,
+    obra: obra.nombre,
+    caratula: caratula.letra,
+    identificacionPieza: pieza.identificacion,
+    descripcionPieza: pieza.descripcion || caratula.titulo,
+    ensayoNumero: pieza.ensayoNumero,
+    soldadorCuno: pieza.soldadorCuno || '',
+    cordonesSoldaduraPC: caratula.cordonesSoldaduraPC,
+    empalmeATope: caratula.empalmeATope,
+    croquisPiezaTipo: caratula.croquisPiezaTipo,
+    croquisCustomImage: caratula.croquisCustomImage ?? null,
+    numeroDetalles: caratula.numeroDetalles,
+    indicacionesNoRelevantes: '',
+    resultadoEnsayo: '',
+    showOkStampTabla1: false,
+    showResponsableStamp: true,
+  };
+};
+
+const normalizeHeaderKey = (val: unknown): string =>
+  String(val ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+const mapRowsToPiezas = (
+  rows: unknown[][],
+  defaultDescripcion: string,
+  startingUtNumber: number
+): PiezaItem[] => {
+  const cleanRows = rows
+    .map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : []))
+    .filter((r) => r.some((cell) => cell.length > 0));
+
+  if (cleanRows.length === 0) return [];
+
+  const firstRowNorm = cleanRows[0].map(normalizeHeaderKey);
+  const idIdx = firstRowNorm.findIndex((h) =>
+    ['identificacion', 'pieza', 'codigo', 'id', 'marca', 'elemento'].some((k) =>
+      h.includes(k)
+    )
+  );
+  const descIdx = firstRowNorm.findIndex((h) =>
+    ['descripcion', 'detalle', 'nombre', 'tipo'].some((k) => h.includes(k))
+  );
+  const utIdx = firstRowNorm.findIndex((h) =>
+    ['ut', 'ensayo', 'nro', 'numero'].some((k) => h === k || h.includes(k))
+  );
+  const soldIdx = firstRowNorm.findIndex((h) =>
+    ['soldador', 'cuno'].some((k) => h.includes(k))
+  );
+
+  const hasHeader = idIdx !== -1 || descIdx !== -1 || utIdx !== -1;
+  const dataRows = hasHeader ? cleanRows.slice(1) : cleanRows;
+
+  let nextUt = startingUtNumber;
+  const result: PiezaItem[] = [];
+
+  dataRows.forEach((cols, idx) => {
+    const colId = idIdx !== -1 ? cols[idIdx] : cols[0];
+    const ident = (colId || '').trim();
+    if (!ident) return;
+
+    const colDesc = descIdx !== -1 ? cols[descIdx] : cols[1];
+    const colUt = utIdx !== -1 ? cols[utIdx] : cols[2];
+    const colSold = soldIdx !== -1 ? cols[soldIdx] : cols[3];
+
+    const ensayoNum = (colUt || '').trim() || String(nextUt++);
+    result.push({
+      id: `pieza-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      identificacion: ident,
+      descripcion: (colDesc || '').trim() || defaultDescripcion,
+      ensayoNumero: ensayoNum,
+      soldadorCuno: (colSold || '').trim() || undefined,
+    });
+  });
+
+  return result;
+};
+
+export const parsePiezasFromText = (
+  text: string,
+  defaultDescripcion: string,
+  startingUtNumber: number
+): PiezaItem[] => {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const rows = lines.map((line) => {
+    if (line.includes('\t')) return line.split('\t');
+    if (line.includes(';')) return line.split(';');
+    if (line.includes(',')) return line.split(',');
+    return [line];
+  });
+
+  return mapRowsToPiezas(rows, defaultDescripcion, startingUtNumber);
+};
+
+export const parsePiezasFromFile = async (
+  file: File,
+  defaultDescripcion: string,
+  startingUtNumber: number
+): Promise<PiezaItem[]> => {
+  const name = file.name.toLowerCase();
+
+  if (name.endsWith('.json')) {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.piezas) ? parsed.piezas : [];
+    let nextUt = startingUtNumber;
+    return arr
+      .filter((item: any) => item && (item.identificacion || item.identificacionPieza || item.pieza))
+      .map((item: any, idx: number) => ({
+        id: `pieza-${Date.now()}-${idx}`,
+        identificacion: String(item.identificacion || item.identificacionPieza || item.pieza).trim(),
+        descripcion: String(item.descripcion || item.descripcionPieza || defaultDescripcion).trim(),
+        ensayoNumero: String(item.ensayoNumero || item.ut || nextUt++).trim(),
+        soldadorCuno: item.soldadorCuno ? String(item.soldadorCuno).trim() : undefined,
+      }));
+  }
+
+  if (name.endsWith('.txt') || name.endsWith('.tsv') || name.endsWith('.csv')) {
+    const text = await file.text();
+    return parsePiezasFromText(text, defaultDescripcion, startingUtNumber);
+  }
+
+  // Excel (.xlsx / .xls)
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) return [];
+  const sheet = workbook.Sheets[firstSheetName];
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 });
+  return mapRowsToPiezas(rows, defaultDescripcion, startingUtNumber);
+};
+
+export const downloadPiezasTemplateCsv = (caratulaLetra: string, defaultDesc: string) => {
+  const sampleRows = [
+    ['Identificacion', 'Descripcion', 'UT Nro', 'Soldador'],
+    ['C41000/1', defaultDesc || 'Columna Laminada', '1', 'SANDOVAL (23)'],
+    ['C41000/2', defaultDesc || 'Columna Laminada', '2', 'SANDOVAL (23)'],
+    ['C41000/3', defaultDesc || 'Columna Laminada', '3', ''],
+  ];
+  const csv = sampleRows.map((r) => r.join(';')).join('\n');
+  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Plantilla_Piezas_Caratula_${caratulaLetra || 'A'}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 };

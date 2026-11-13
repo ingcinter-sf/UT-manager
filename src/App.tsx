@@ -4,14 +4,16 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { modeloActualizadoReport, blankReport } from './initialData';
-import { ReportData } from './types';
+import { modeloActualizadoReport, blankReport, initialObras } from './initialData';
+import { CaratulaConfig, ObraItem, PiezaItem, ReportData } from './types';
 import { Toolbar, MainAppMode } from './components/Toolbar';
 import { ReportPage1 } from './components/ReportPage1';
 import { ReportPage2 } from './components/ReportPage2';
 import { CardsEditor } from './components/CardsEditor';
+import { ObrasWorkspace } from './components/ObrasWorkspace';
 import { SignatureModal } from './components/SignatureModal';
 import {
+  buildReportForPieza,
   calculateGananciaExploracion,
   computeEspesoresEvaluadosFromDetalles,
   computeShowOkStamp,
@@ -23,9 +25,18 @@ import {
   normalizeCorrelativeFallas,
   syncSectorsFromTablaRegistro,
 } from './utils';
-import { FileText, CheckCircle, X, LayoutGrid, Printer } from 'lucide-react';
+import {
+  FileText,
+  CheckCircle,
+  X,
+  LayoutGrid,
+  Printer,
+  ArrowLeft,
+  ArrowRight,
+} from 'lucide-react';
 
 const STORAGE_KEY = 'cinter_end_ultrasonido_report_v3';
+const OBRAS_STORAGE_KEY = 'cinter_end_ultrasonido_obras_v1';
 
 const ensureCorrelativeFallas = (data: ReportData): ReportData => {
   if (!Array.isArray(data.tablaRegistro)) return data;
@@ -56,13 +67,30 @@ export default function App() {
     return { ...modeloActualizadoReport };
   });
 
-  const [appMode, setAppMode] = useState<MainAppMode>('cards');
+  const [obras, setObras] = useState<ObraItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(OBRAS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {
+      console.warn('Could not load obras from localStorage', e);
+    }
+    return initialObras;
+  });
+
+  const [selectedObraId, setSelectedObraId] = useState<string | null>(null);
+  const [selectedCaratulaId, setSelectedCaratulaId] = useState<string | null>(null);
+  const [activePiezaId, setActivePiezaId] = useState<string | null>(null);
+
+  const [appMode, setAppMode] = useState<MainAppMode>('obras');
   const [activeView, setActiveView] = useState<'both' | 'page1' | 'page2'>('both');
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showOriginalPdfModal, setShowOriginalPdfModal] = useState(false);
 
-  // Auto-save to LocalStorage
+  // Auto-save active report & obras to LocalStorage
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(report));
@@ -70,6 +98,42 @@ export default function App() {
       console.warn('Could not save to localStorage', e);
     }
   }, [report]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(OBRAS_STORAGE_KEY, JSON.stringify(obras));
+    } catch (e) {
+      console.warn('Could not save obras to localStorage', e);
+    }
+  }, [obras]);
+
+  // Sync edits from active report back into the selected Pieza inside Obras
+  useEffect(() => {
+    if (!activePiezaId) return;
+    setObras((prev) => {
+      let changed = false;
+      const nextObras = prev.map((obra) => ({
+        ...obra,
+        caratulas: obra.caratulas.map((car) => ({
+          ...car,
+          piezas: car.piezas.map((pieza) => {
+            if (pieza.id !== activePiezaId) return pieza;
+            if (pieza.reportData === report) return pieza;
+            changed = true;
+            return {
+              ...pieza,
+              identificacion: report.identificacionPieza || pieza.identificacion,
+              descripcion: report.descripcionPieza || pieza.descripcion,
+              ensayoNumero: report.ensayoNumero || pieza.ensayoNumero,
+              soldadorCuno: report.soldadorCuno || pieza.soldadorCuno,
+              reportData: report,
+            };
+          }),
+        })),
+      }));
+      return changed ? nextObras : prev;
+    });
+  }, [report, activePiezaId]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -174,16 +238,54 @@ export default function App() {
     });
   };
 
+  const handleOpenPieza = (
+    obra: ObraItem,
+    caratula: CaratulaConfig,
+    pieza: PiezaItem,
+    targetMode: 'cards' | 'preview'
+  ) => {
+    const built = ensureCorrelativeFallas(
+      buildReportForPieza(obra, caratula, pieza, blankReport)
+    );
+    setObras((prev) =>
+      prev.map((o) =>
+        o.id !== obra.id
+          ? o
+          : {
+              ...o,
+              caratulas: o.caratulas.map((c) =>
+                c.id !== caratula.id
+                  ? c
+                  : {
+                      ...c,
+                      piezas: c.piezas.map((p) =>
+                        p.id === pieza.id ? { ...p, reportData: built } : p
+                      ),
+                    }
+              ),
+            }
+      )
+    );
+    setSelectedObraId(obra.id);
+    setSelectedCaratulaId(caratula.id);
+    setActivePiezaId(pieza.id);
+    setReport(built);
+    setAppMode(targetMode);
+    showToast(`Planilla abierta: ${pieza.identificacion} (Carátula ${caratula.letra})`);
+  };
+
   const handlePrint = () => {
     window.print();
   };
 
   const handleResetSample = () => {
+    setActivePiezaId(null);
     setReport({ ...modeloActualizadoReport });
     showToast('Planilla cargada con el modelo actualizado PC_C41000 (PAE)');
   };
 
   const handleResetBlank = () => {
+    setActivePiezaId(null);
     setReport(blankReport);
     showToast('Nueva planilla en blanco lista para completar');
   };
@@ -278,6 +380,93 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl mx-auto w-full p-4 md:p-6 print:p-0 print:m-0 print:max-w-none print:w-full print:block flex flex-col items-center">
+        {/* Active Obra / Carátula / Pieza Context Bar when inside Report Modes */}
+        {appMode !== 'obras' && activePiezaId && (() => {
+          const ctxObra = obras.find((o) =>
+            o.caratulas.some((c) => c.piezas.some((p) => p.id === activePiezaId))
+          );
+          const ctxCaratula = ctxObra?.caratulas.find((c) =>
+            c.piezas.some((p) => p.id === activePiezaId)
+          );
+          const ctxPiezaIndex =
+            ctxCaratula?.piezas.findIndex((p) => p.id === activePiezaId) ?? -1;
+          const ctxPieza =
+            ctxCaratula && ctxPiezaIndex >= 0
+              ? ctxCaratula.piezas[ctxPiezaIndex]
+              : undefined;
+          const nextPieza =
+            ctxCaratula && ctxPiezaIndex >= 0
+              ? ctxCaratula.piezas[ctxPiezaIndex + 1]
+              : undefined;
+
+          if (!ctxObra || !ctxCaratula || !ctxPieza) return null;
+
+          return (
+            <div className="no-print w-full max-w-5xl mb-4 bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-slate-600">
+                <span className="font-bold text-slate-900">Obra: {ctxObra.nombre}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Carátula {ctxCaratula.letra}: {ctxCaratula.titulo}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-blue-700">
+                  Pieza: {ctxPieza.identificacion} (UT Nº {ctxPieza.ensayoNumero || '-'})
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedObraId(ctxObra.id);
+                    setSelectedCaratulaId(ctxCaratula.id);
+                    setAppMode('obras');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Lista de Piezas</span>
+                </button>
+                {nextPieza && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleOpenPieza(
+                        ctxObra,
+                        ctxCaratula,
+                        nextPieza,
+                        appMode === 'preview' ? 'preview' : 'cards'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold whitespace-nowrap"
+                  >
+                    <span>Siguiente: {nextPieza.identificacion}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* MODE 0: OBRAS, CARÁTULAS Y PIEZAS */}
+        {appMode === 'obras' && (
+          <div className="w-full animate-in fade-in duration-150">
+            <ObrasWorkspace
+              obras={obras}
+              onChangeObras={setObras}
+              selectedObraId={selectedObraId}
+              setSelectedObraId={setSelectedObraId}
+              selectedCaratulaId={selectedCaratulaId}
+              setSelectedCaratulaId={setSelectedCaratulaId}
+              activePiezaId={activePiezaId}
+              onOpenPieza={handleOpenPieza}
+              onNotify={showToast}
+            />
+          </div>
+        )}
+
         {/* MODE 1: TARJETAS DE CARGA (Card-based form) */}
         {appMode === 'cards' && (
           <div className="w-full animate-in fade-in duration-150">
@@ -448,8 +637,8 @@ export default function App() {
           </div>
         )}
 
-        {/* ALWAYS PRESENT FOR PRINTING: Hidden in screen if in Cards or Split mode, active during print */}
-        {(appMode === 'cards' || appMode === 'split') && (
+        {/* ALWAYS PRESENT FOR PRINTING: Hidden in screen if not in Preview mode, active during print */}
+        {appMode !== 'preview' && (
           <div className="hidden print:block w-full">
             <div className="print-page-break w-full">
               <ReportPage1

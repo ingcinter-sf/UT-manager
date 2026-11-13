@@ -1,4 +1,4 @@
-import { ReportData, EnsayoRow, ReparacionRow } from './types';
+import { ReportData, EnsayoRow, ReparacionRow, ObraItem } from './types';
 
 const generateEmptyRows = (count: number): EnsayoRow[] => {
   return Array.from({ length: count }, (_, index) => ({
@@ -239,3 +239,60 @@ export const blankReport: ReportData = {
   espesorPlaca: '',
   sumatoriaLongitudSoldadura: '',
 };
+
+export const initialObras: ObraItem[] = [
+  {
+    id: 'obra-pae',
+    nombre: 'PAE',
+    cliente: 'Pan American Energy',
+    estado: 'EN_PROCESO',
+    fechaCreacion: '06/03/2026',
+    caratulas: [
+      {
+        id: 'car-pae-a',
+        letra: 'A',
+        titulo: 'Cordones con soldadura P.C.',
+        cordonesSoldaduraPC: true,
+        empalmeATope: false,
+        croquisPiezaTipo: 'columna_laminada',
+        croquisCustomImage: null,
+        numeroDetalles: 4,
+        piezas: [
+          {
+            id: 'pieza-pae-a-1',
+            identificacion: 'C41000/1',
+            descripcion: 'Columna Laminada',
+            ensayoNumero: '1',
+            soldadorCuno: '',
+            reportData: {
+              ...modeloActualizadoReport,
+              ensayoNumero: '1',
+            },
+          },
+        ],
+      },
+      {
+        id: 'car-pae-b',
+        letra: 'B',
+        titulo: 'Empalme a tope de columnas laminadas',
+        cordonesSoldaduraPC: false,
+        empalmeATope: true,
+        croquisPiezaTipo: 'chapa_tope',
+        croquisCustomImage: null,
+        numeroDetalles: 2,
+        piezas: [],
+      },
+      {
+        id: 'car-pae-c',
+        letra: 'C',
+        titulo: 'Vigas armadas / Almas y alas con P.C.',
+        cordonesSoldaduraPC: true,
+        empalmeATope: false,
+        croquisPiezaTipo: 'viga_i',
+        croquisCustomImage: null,
+        numeroDetalles: 4,
+        piezas: [],
+      },
+    ],
+  },
+];

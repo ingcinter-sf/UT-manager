@@ -115,3 +115,35 @@ export interface ReportData {
   espesorPlaca: string;
   sumatoriaLongitudSoldadura: string;
 }
+
+export type ObraEstado = 'PLANIFICACION' | 'EN_PROCESO' | 'FINALIZADA';
+
+export interface PiezaItem {
+  id: string;
+  identificacion: string;
+  descripcion: string;
+  ensayoNumero: string;
+  soldadorCuno?: string;
+  reportData?: ReportData;
+}
+
+export interface CaratulaConfig {
+  id: string;
+  letra: string;
+  titulo: string;
+  cordonesSoldaduraPC: boolean;
+  empalmeATope: boolean;
+  croquisPiezaTipo: ReportData['croquisPiezaTipo'];
+  croquisCustomImage?: string | null;
+  numeroDetalles: 2 | 4;
+  piezas: PiezaItem[];
+}
+
+export interface ObraItem {
+  id: string;
+  nombre: string;
+  cliente?: string;
+  estado: ObraEstado;
+  fechaCreacion: string;
+  caratulas: CaratulaConfig[];
+}

@@ -8,12 +8,13 @@ import {
   LayoutGrid, 
   Columns, 
   FileText,
-  ImagePlus
+  ImagePlus,
+  FolderKanban
 } from 'lucide-react';
 import { ReportData } from '../types';
 import { readCroquisFileAsDataUrl } from '../utils';
 
-export type MainAppMode = 'cards' | 'preview' | 'split';
+export type MainAppMode = 'obras' | 'cards' | 'preview' | 'split';
 
 interface ToolbarProps {
   appMode: MainAppMode;
@@ -112,12 +113,25 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </div>
         </div>
 
-        {/* Center: Main Mode Switcher (Tarjetas / Vista Previa / Dividida) */}
+        {/* Center: Main Mode Switcher (Obras / Tarjetas / Vista Previa / Dividida) */}
         <div className="flex items-center bg-slate-800 p-0.5 rounded-xl border border-slate-700 text-xs shadow-inner">
           <button
             type="button"
+            onClick={() => setAppMode('obras')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
+              appMode === 'obras'
+                ? 'bg-blue-600 text-white shadow'
+                : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
+            }`}
+          >
+            <FolderKanban className="w-3.5 h-3.5" />
+            <span>Obras</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setAppMode('cards')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
               appMode === 'cards'
                 ? 'bg-blue-600 text-white shadow'
                 : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
@@ -130,7 +144,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <button
             type="button"
             onClick={() => setAppMode('preview')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
               appMode === 'preview'
                 ? 'bg-blue-600 text-white shadow'
                 : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
@@ -143,7 +157,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <button
             type="button"
             onClick={() => setAppMode('split')}
-            className={`hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
+            className={`hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
               appMode === 'split'
                 ? 'bg-blue-600 text-white shadow'
                 : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
