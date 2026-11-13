@@ -1,0 +1,112 @@
+export interface EnsayoRow {
+  id: string;
+  lugarEnsayo: string;
+  numFallas: string;
+  profundidad: string;
+  longitudAprox: string;
+  gradoFallas: string;
+  confirmada?: boolean;
+  reparacionConfirmada?: boolean;
+}
+
+export interface ReparacionRow {
+  id: string;
+  numFallas: string;
+  profundidad: string;
+  longitudAprox: string;
+  gradoFallas: string;
+}
+
+export interface DrawingAnnotation {
+  id: string;
+  type: 'circle' | 'arrow' | 'text' | 'badge';
+  x: number;
+  y: number;
+  label?: string;
+  color?: string;
+}
+
+export type DetailStatus = 'VACIO' | 'OK' | 'REPARAR' | 'REP_OK' | 'NA';
+
+export interface ReportData {
+  // Header Meta
+  tituloDoc: string;
+  codigoDoc: string;
+  fechaFormatoPlanilla: string;
+  emisor: string;
+  revisoFecha: string;
+  revisoFirma: string;
+  aproboFecha: string;
+  aproboFirma: string;
+
+  // Carátula & Obra
+  caratula: string;
+  obra: string;
+
+  // Instrumento y Sensibilidad
+  instrumento: 'USM36' | 'USM100' | 'OTRO' | '';
+  instrumentoOtroNombre: string;
+  gananciaReferencia: string;
+  gananciaExploracion: string;
+  correccionTransferencia: string;
+  rangoAplicado: string;
+  gananciaBarrido: string;
+
+  // Soldador
+  soldadorCuno: string;
+  operadorMSRSA: string;
+
+  // Ensayo & Pieza
+  ensayoNumero: string;
+  identificacionPieza: string;
+  descripcionPieza: string;
+
+  // Lugar de ensayo
+  lugarEnsayoTexto: string;
+  cordonesSoldaduraPC: boolean;
+  empalmeATope?: boolean;
+  espesoresEvaluados: string;
+
+  // Tablas
+  tablaRegistro: EnsayoRow[];
+  tablaReparaciones: ReparacionRow[];
+
+  // Observaciones
+  indicacionesNoRelevantes: 'SI' | 'NO' | '';
+  observacionesTextoAdicional: string;
+  showOkStampTabla1: boolean;
+
+  // Footer Evaluación
+  resultadoEnsayo: 'APROBADO' | 'RECHAZADO' | 'CONDICIONAL' | '';
+  fechaEvaluacion: string;
+  fechaAprobacion: string;
+
+  // Responsable
+  responsableNombre: string;
+  responsableNivel: string;
+  responsableCertificacion: string;
+  responsableFirma: string; // Base64 or preset key
+  showResponsableStamp: boolean;
+
+  // Página 2 - Croquis y datos adicionales
+  croquisPiezaTipo: 'columna_laminada' | 'columna_els' | 'viga_i' | 'chapa_tope' | 'custom';
+  croquisCustomImage: string | null;
+  croquisAnnotations: DrawingAnnotation[];
+  palpadorNormalEvaluacion: 'aceptable' | 'no_aceptable' | '';
+  numeroDetalles: 2 | 4;
+  detalleAEspesor: string;
+  detalleAStatus: DetailStatus;
+  detalleALongSold?: string;
+  detalleBEspesor: string;
+  detalleBStatus: DetailStatus;
+  detalleBLongSold?: string;
+  detalleCEspesor: string;
+  detalleCStatus: DetailStatus;
+  detalleCLongSold?: string;
+  detalleDEspesor: string;
+  detalleDStatus: DetailStatus;
+  detalleDLongSold?: string;
+  espesorAla: string;
+  espesorPlaca: string;
+  sumatoriaLongitudSoldadura: string;
+}

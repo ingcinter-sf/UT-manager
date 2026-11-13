@@ -1,0 +1,6 @@
+{
+  "name": "CINTER - Planilla Digital END Ultrasonido",
+  "description": "Sistema digital interactivo para la emisión y registro de informes de Ensayo No Destructivo por Método de Ultrasonido (RFA-09-52-01/06) idéntico a la planilla oficial.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

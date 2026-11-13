@@ -1,0 +1,273 @@
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { DetailStatus, EnsayoRow, ReportData } from './types';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+/**
+ * Utility functions for CINTER Ultrasonic Inspection Report
+ */
+
+export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
+  const isPdf =
+    file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
+  if (!isPdf) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (event) => resolve((event.target?.result as string) || '');
+      reader.onerror = () => reject(new Error('No se pudo leer la imagen del croquis'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  const arrayBuffer = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) }).promise;
+  const page = await pdf.getPage(1);
+  const baseViewport = page.getViewport({ scale: 1 });
+  const targetMaxDim = 1800;
+  const scale = Math.min(3, Math.max(1.5, targetMaxDim / Math.max(baseViewport.width, baseViewport.height)));
+  const viewport = page.getViewport({ scale });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(viewport.width);
+  canvas.height = Math.round(viewport.height);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('No se pudo inicializar el lienzo para renderizar el PDF');
+  }
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+  return canvas.toDataURL('image/png');
+};
+
+export const getActiveDetailThicknesses = (data: ReportData): string[] => {
+  const activeDetails: Array<{ status: DetailStatus; espesor: string }> = [
+    { status: data.detalleAStatus, espesor: data.detalleAEspesor },
+    { status: data.detalleBStatus, espesor: data.detalleBEspesor },
+    ...(data.numeroDetalles === 4
+      ? [
+          { status: data.detalleCStatus, espesor: data.detalleCEspesor },
+          { status: data.detalleDStatus, espesor: data.detalleDEspesor },
+        ]
+      : []),
+  ];
+
+  const unique: string[] = [];
+  for (const item of activeDetails) {
+    if (item.status === 'NA') continue;
+    const normalized = (item.espesor || '').trim().replace(',', '.');
+    if (normalized && !unique.includes(normalized)) {
+      unique.push(normalized);
+    }
+  }
+
+  return unique.sort((a, b) => {
+    const na = parseFloat(a);
+    const nb = parseFloat(b);
+    if (!isNaN(na) && !isNaN(nb)) return na - nb;
+    return a.localeCompare(b);
+  });
+};
+
+export const computeEspesoresEvaluadosFromDetalles = (data: ReportData): string => {
+  return getActiveDetailThicknesses(data).join(' / ');
+};
+
+export const getMaxThicknessFromDetalles = (data: ReportData): string => {
+  const thicknesses = getActiveDetailThicknesses(data);
+  if (thicknesses.length === 0) return '';
+  return thicknesses[thicknesses.length - 1];
+};
+
+export const hasAnyDetailLongSold = (data: ReportData): boolean => {
+  const fields =
+    data.numeroDetalles === 2
+      ? [
+          { status: data.detalleAStatus, longSold: data.detalleALongSold },
+          { status: data.detalleBStatus, longSold: data.detalleBLongSold },
+        ]
+      : [
+          { status: data.detalleAStatus, longSold: data.detalleALongSold },
+          { status: data.detalleBStatus, longSold: data.detalleBLongSold },
+          { status: data.detalleCStatus, longSold: data.detalleCLongSold },
+          { status: data.detalleDStatus, longSold: data.detalleDLongSold },
+        ];
+  return fields.some((f) => f.status !== 'NA' && Boolean((f.longSold || '').trim()));
+};
+
+export const computeSumatoriaLongSold = (data: ReportData): string => {
+  const fields =
+    data.numeroDetalles === 2
+      ? [
+          { status: data.detalleAStatus, longSold: data.detalleALongSold },
+          { status: data.detalleBStatus, longSold: data.detalleBLongSold },
+        ]
+      : [
+          { status: data.detalleAStatus, longSold: data.detalleALongSold },
+          { status: data.detalleBStatus, longSold: data.detalleBLongSold },
+          { status: data.detalleCStatus, longSold: data.detalleCLongSold },
+          { status: data.detalleDStatus, longSold: data.detalleDLongSold },
+        ];
+
+  let sum = 0;
+  let hasNumeric = false;
+  for (const item of fields) {
+    if (item.status === 'NA') continue;
+    const raw = (item.longSold || '').trim().replace(',', '.');
+    if (!raw) continue;
+    const val = parseFloat(raw);
+    if (!isNaN(val)) {
+      sum += val;
+      hasNumeric = true;
+    }
+  }
+  if (!hasNumeric) return '';
+  return Number.isInteger(sum) ? sum.toString() : sum.toFixed(1);
+};
+
+export const hasEnsayoRowData = (row: EnsayoRow): boolean =>
+  Boolean(
+    row.lugarEnsayo?.trim() ||
+      row.profundidad?.trim() ||
+      row.longitudAprox?.trim() ||
+      row.gradoFallas?.trim() ||
+      row.confirmada ||
+      row.reparacionConfirmada
+  );
+
+export const normalizeCorrelativeFallas = (rows: EnsayoRow[]): EnsayoRow[] => {
+  let counter = 1;
+  return rows.map((row) => {
+    if (hasEnsayoRowData(row)) {
+      const assigned = (counter++).toString();
+      return row.numFallas === assigned ? row : { ...row, numFallas: assigned };
+    }
+    return row.numFallas === '' ? row : { ...row, numFallas: '' };
+  });
+};
+
+type SectorKey = 'A' | 'B' | 'C' | 'D';
+type SectorField = 'detalleAStatus' | 'detalleBStatus' | 'detalleCStatus' | 'detalleDStatus';
+
+const SECTOR_FIELD_MAP: Record<SectorKey, SectorField> = {
+  A: 'detalleAStatus',
+  B: 'detalleBStatus',
+  C: 'detalleCStatus',
+  D: 'detalleDStatus',
+};
+
+export const computeShowOkStamp = (data: ReportData): boolean => {
+  const activeSectors: SectorKey[] = data.numeroDetalles === 2 ? ['A', 'B'] : ['A', 'B', 'C', 'D'];
+  const statuses: DetailStatus[] = activeSectors.map((sec) => data[SECTOR_FIELD_MAP[sec]]);
+  const allSectorsApproved =
+    statuses.every((s) => s === 'OK' || s === 'REP_OK' || s === 'NA') &&
+    statuses.some((s) => s === 'OK' || s === 'REP_OK');
+  const hasUnrepairedFlaw = data.tablaRegistro.some(
+    (r) => hasEnsayoRowData(r) && !r.reparacionConfirmada
+  );
+  return allSectorsApproved && !hasUnrepairedFlaw;
+};
+
+export const syncSectorsFromTablaRegistro = (data: ReportData): ReportData => {
+  const activeSectors: SectorKey[] = data.numeroDetalles === 2 ? ['A', 'B'] : ['A', 'B', 'C', 'D'];
+  const flawRows = data.tablaRegistro.filter(hasEnsayoRowData);
+  const anyFlawPresent = flawRows.length > 0;
+
+  const updated: ReportData = { ...data };
+
+  if (anyFlawPresent) {
+    for (const sector of activeSectors) {
+      const field = SECTOR_FIELD_MAP[sector];
+      const sectorFlaws = flawRows.filter(
+        (r) => r.lugarEnsayo.trim().toUpperCase() === sector
+      );
+
+      if (sectorFlaws.length > 0) {
+        const allRepaired = sectorFlaws.every((r) => Boolean(r.reparacionConfirmada));
+        updated[field] = allRepaired ? 'REP_OK' : 'REPARAR';
+      } else if (updated[field] !== 'NA') {
+        updated[field] = 'OK';
+      }
+    }
+  } else {
+    for (const sector of activeSectors) {
+      const field = SECTOR_FIELD_MAP[sector];
+      if (updated[field] === 'REPARAR' || updated[field] === 'REP_OK') {
+        updated[field] = 'OK';
+      }
+    }
+  }
+
+  updated.showOkStampTabla1 = computeShowOkStamp(updated);
+  if (updated.showOkStampTabla1) {
+    updated.resultadoEnsayo = 'APROBADO';
+  } else if (
+    flawRows.some((r) => !r.reparacionConfirmada) &&
+    updated.resultadoEnsayo === 'APROBADO'
+  ) {
+    updated.resultadoEnsayo = 'CONDICIONAL';
+  }
+  return updated;
+};
+
+export interface ThicknessRangeOption {
+  thickness: string;
+  inches: string;
+  label: string;
+  range: string;
+  altRange?: string;
+}
+
+export const ESPESOR_RANGO_OPTIONS: ThicknessRangeOption[] = [
+  { thickness: '7.9', inches: '5/16"', label: '7.9 mm (5/16")', range: '75', altRange: '100' },
+  { thickness: '9.5', inches: '3/8"', label: '9.5 mm (3/8")', range: '100' },
+  { thickness: '11.1', inches: '7/16"', label: '11.1 mm (7/16")', range: '100', altRange: '125' },
+  { thickness: '12.7', inches: '1/2"', label: '12.7 mm (1/2")', range: '100', altRange: '125' },
+  { thickness: '14.3', inches: '9/16"', label: '14.3 mm (9/16")', range: '125', altRange: '150' },
+  { thickness: '15.9', inches: '5/8"', label: '15.9 mm (5/8")', range: '150' },
+  { thickness: '17.5', inches: '11/16"', label: '17.5 mm (11/16")', range: '150', altRange: '175' },
+  { thickness: '19.1', inches: '3/4"', label: '19.1 mm (3/4")', range: '175', altRange: '200' },
+  { thickness: '20.6', inches: '13/16"', label: '20.6 mm (13/16")', range: '175', altRange: '200' },
+  { thickness: '22.2', inches: '7/8"', label: '22.2 mm (7/8")', range: '200' },
+  { thickness: '23.8', inches: '15/16"', label: '23.8 mm (15/16")', range: '200', altRange: '225' },
+  { thickness: '25.4', inches: '1"', label: '25.4 mm (1")', range: '200', altRange: '225' },
+  { thickness: '28.6', inches: '1-1/8"', label: '28.6 mm (1-1/8")', range: '250' },
+  { thickness: '31.8', inches: '1-1/4"', label: '31.8 mm (1-1/4")', range: '250', altRange: '275' },
+  { thickness: '34.9', inches: '1-3/8"', label: '34.9 mm (1-3/8")', range: '275', altRange: '300' },
+  { thickness: '38.1', inches: '1-1/2"', label: '38.1 mm (1-1/2")', range: '300' },
+];
+
+export const getThicknessOption = (thickness: string): ThicknessRangeOption | null => {
+  const normalized = (thickness || '').trim().replace(',', '.');
+  return ESPESOR_RANGO_OPTIONS.find((opt) => opt.thickness === normalized) || null;
+};
+
+export const getSuggestedRangeByThickness = (thickness: string): string | null => {
+  const match = getThicknessOption(thickness);
+  return match ? match.range : null;
+};
+
+/**
+ * Ganancia de exploración es siempre = ganancia de referencia + corrección por transferencia + ganancia adicional de barrido.
+ */
+export const calculateGananciaExploracion = (
+  referencia: string,
+  transferencia: string,
+  barrido: string
+): string => {
+  const r = parseFloat((referencia || '').replace(',', '.'));
+  const t = parseFloat((transferencia || '').replace(',', '.'));
+  const b = parseFloat((barrido || '').replace(',', '.'));
+
+  const valR = isNaN(r) ? 0 : r;
+  const valT = isNaN(t) ? 0 : t;
+  const valB = isNaN(b) ? 0 : b;
+
+  if (!referencia && !transferencia && !barrido) return '';
+  const total = valR + valT + valB;
+  return Number.isInteger(total) ? total.toString() : total.toFixed(1);
+};
