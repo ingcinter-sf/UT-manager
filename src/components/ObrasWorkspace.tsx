@@ -8,6 +8,7 @@ import {
 } from '../types';
 import {
   downloadPiezasTemplateCsv,
+  parseObraFromFile,
   parsePiezasFromFile,
   parsePiezasFromText,
   readCroquisFileAsDataUrl,
@@ -116,6 +117,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   const [confirmDeleteObraId, setConfirmDeleteObraId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const obraFileInputRef = useRef<HTMLInputElement>(null);
   const caratulaCroquisInputRef = useRef<HTMLInputElement>(null);
   const [uploadTargetCaratulaId, setUploadTargetCaratulaId] = useState<string | null>(null);
 
@@ -177,6 +179,27 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     setNewObraCaratulasInput('A, B, C');
     setShowNewObraForm(false);
     onNotify(`Obra "${nombre}" creada con ${caratulas.length} carátula(s)`);
+  };
+
+  const handleImportObraFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsedObra = await parseObraFromFile(file);
+      if (!parsedObra) {
+        onNotify('No se pudieron detectar carátulas en el archivo seleccionado');
+      } else {
+        onChangeObras([parsedObra, ...obras]);
+        onNotify(
+          `Obra "${parsedObra.nombre}" importada con ${parsedObra.caratulas.length} carátula(s)`
+        );
+      }
+    } catch (err) {
+      console.error('Error importando obra desde archivo', err);
+      onNotify('Error al leer el archivo de obra');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleDeleteObra = (obraId: string) => {
@@ -1078,14 +1101,33 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowNewObraForm((v) => !v)}
-          className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Nueva Obra</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => obraFileInputRef.current?.click()}
+            className="inline-flex items-center gap-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 px-3.5 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0"
+            title="Importar estructura de Obra y Carátulas desde CSV o Excel"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+            <span>Importar Obra (CSV/Excel)</span>
+          </button>
+          <input
+            ref={obraFileInputRef}
+            type="file"
+            accept=".csv,.xlsx,.xls,.txt,.tsv"
+            className="hidden"
+            onChange={handleImportObraFile}
+          />
+
+          <button
+            type="button"
+            onClick={() => setShowNewObraForm((v) => !v)}
+            className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nueva Obra</span>
+          </button>
+        </div>
       </div>
 
       {/* Create New Obra Form */}

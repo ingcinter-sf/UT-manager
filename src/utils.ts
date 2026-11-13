@@ -496,3 +496,120 @@ export const downloadPiezasTemplateCsv = (caratulaLetra: string, defaultDesc: st
   a.remove();
   URL.revokeObjectURL(url);
 };
+
+export const parseObraFromFile = async (file: File): Promise<ObraItem | null> => {
+  const name = file.name.toLowerCase();
+  let rows: string[][] = [];
+
+  if (name.endsWith('.csv') || name.endsWith('.txt') || name.endsWith('.tsv')) {
+    const rawText = (await file.text()).replace(/^\uFEFF/, '');
+    const lines = rawText.split(/\r?\n/);
+    const sample = lines.slice(0, 5).join('\n');
+    const delimiter = sample.includes(';') ? ';' : sample.includes('\t') ? '\t' : ',';
+    rows = lines.map((line) => line.split(delimiter).map((c) => c.trim()));
+  } else {
+    const buffer = await file.arrayBuffer();
+    const workbook = XLSX.read(buffer, { type: 'array' });
+    const firstSheetName = workbook.SheetNames[0];
+    if (!firstSheetName) return null;
+    const sheet = workbook.Sheets[firstSheetName];
+    const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 });
+    rows = rawRows.map((r) =>
+      Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : []
+    );
+  }
+
+  if (rows.length === 0) return null;
+
+  // Find header row with CARATULA and DESCRIPCION
+  let headerRowIdx = -1;
+  let carCol = 0;
+  let descCol = 1;
+
+  for (let i = 0; i < Math.min(rows.length, 15); i++) {
+    const norm = rows[i].map(normalizeHeaderKey);
+    const cIdx = norm.findIndex((h) => h === 'caratula' || h.startsWith('caratula'));
+    const dIdx = norm.findIndex((h) => h.includes('descripcion') || h.includes('detalle'));
+    if (cIdx !== -1 && dIdx !== -1) {
+      headerRowIdx = i;
+      carCol = cIdx;
+      descCol = dIdx;
+      break;
+    }
+  }
+
+  // Obra name: first non-empty cell before header row, or filename fallback
+  let obraNombre = '';
+  const limitRow = headerRowIdx > 0 ? headerRowIdx : Math.min(rows.length, 3);
+  for (let i = 0; i < limitRow; i++) {
+    const firstNonEmpty = rows[i].find((c) => c.length > 0);
+    if (firstNonEmpty) {
+      obraNombre = firstNonEmpty.toUpperCase();
+      break;
+    }
+  }
+  if (!obraNombre) {
+    obraNombre = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').toUpperCase();
+  }
+
+  // Collect carátulas & merge continuation description rows (e.g. "(HEB300)", "(W150*29,8)")
+  const collected: Array<{ letra: string; descParts: string[] }> = [];
+  const startDataIdx = headerRowIdx !== -1 ? headerRowIdx + 1 : 1;
+
+  for (let i = startDataIdx; i < rows.length; i++) {
+    const row = rows[i];
+    const carRaw = (row[carCol] || '').trim().toUpperCase();
+    const descRaw = (row[descCol] || '').trim();
+    const carNorm = normalizeHeaderKey(carRaw);
+
+    if (carNorm === 'desde' || carNorm === 'hasta') continue;
+
+    if (carRaw && /^[A-Z0-9]{1,4}$/.test(carRaw)) {
+      collected.push({
+        letra: carRaw,
+        descParts: descRaw ? [descRaw] : [],
+      });
+    } else if (!carRaw && descRaw && collected.length > 0) {
+      collected[collected.length - 1].descParts.push(descRaw);
+    }
+  }
+
+  if (collected.length === 0) return null;
+
+  const caratulas: CaratulaConfig[] = collected.map((item, idx) => {
+    const titulo = item.descParts.join(' ').trim() || `Alcance Carátula ${item.letra}`;
+    const lower = normalizeHeaderKey(titulo);
+    const isEmpalme = lower.includes('empalme') || lower.includes('tope');
+    const isPC =
+      lower.includes('pc') ||
+      lower.includes('p.c') ||
+      lower.includes('cordon') ||
+      !isEmpalme;
+
+    return {
+      id: `car-${Date.now()}-${idx}`,
+      letra: item.letra,
+      titulo,
+      cordonesSoldaduraPC: isPC,
+      empalmeATope: isEmpalme,
+      croquisPiezaTipo: isEmpalme ? 'chapa_tope' : 'columna_laminada',
+      croquisCustomImage: null,
+      numeroDetalles: isEmpalme ? 2 : 4,
+      piezas: [],
+    };
+  });
+
+  const today = new Date().toLocaleDateString('es-AR', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+
+  return {
+    id: `obra-${Date.now()}`,
+    nombre: obraNombre,
+    estado: 'PLANIFICACION',
+    fechaCreacion: today,
+    caratulas,
+  };
+};
