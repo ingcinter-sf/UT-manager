@@ -91,6 +91,11 @@ export interface ReportData {
   // Página 2 - Croquis y datos adicionales
   croquisPiezaTipo: 'columna_laminada' | 'columna_els' | 'viga_i' | 'chapa_tope' | 'custom';
   croquisCustomImage: string | null;
+  croquisTransform?: {
+    x: number;
+    y: number;
+    scale: number;
+  };
   croquisAnnotations: DrawingAnnotation[];
   palpadorNormalEvaluacion: 'aceptable' | 'no_aceptable' | '';
   numeroDetalles: 2 | 4;

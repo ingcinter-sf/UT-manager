@@ -73,6 +73,7 @@ export const modeloActualizadoReport: ReportData = {
 
   croquisPiezaTipo: 'columna_laminada',
   croquisCustomImage: null,
+  croquisTransform: { x: 0, y: 0, scale: 1 },
   croquisAnnotations: [],
   palpadorNormalEvaluacion: '',
   numeroDetalles: 4,
@@ -145,6 +146,7 @@ export const sampleComaReport: ReportData = {
 
   croquisPiezaTipo: 'columna_laminada',
   croquisCustomImage: null,
+  croquisTransform: { x: 0, y: 0, scale: 1 },
   croquisAnnotations: [],
   palpadorNormalEvaluacion: 'aceptable',
   numeroDetalles: 4,
@@ -217,6 +219,7 @@ export const blankReport: ReportData = {
 
   croquisPiezaTipo: 'columna_laminada',
   croquisCustomImage: null,
+  croquisTransform: { x: 0, y: 0, scale: 1 },
   croquisAnnotations: [],
   palpadorNormalEvaluacion: 'aceptable',
   numeroDetalles: 4,

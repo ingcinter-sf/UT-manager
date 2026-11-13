@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { DetailStatus, ReportData } from '../types';
 import { CircularOkStamp, CircularRepararStamp, CircularRepOkStamp } from './InspectorStamp';
 import { readCroquisFileAsDataUrl } from '../utils';
-import { Upload, RotateCcw, Trash2 } from 'lucide-react';
+import { Upload, RotateCcw, Trash2, Move, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 
 interface CroquisCanvasProps {
   data: ReportData;
@@ -89,7 +89,104 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
   isPrintMode = false,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
   const [selectedTool, setSelectedTool] = useState<'none' | 'markerA' | 'markerB' | 'markerC' | 'markerD' | 'falla'>('none');
+  const [isDragging, setIsDragging] = useState(false);
+
+  const transform = data.croquisTransform || { x: 0, y: 0, scale: 1 };
+
+  const updateTransform = (partial: Partial<{ x: number; y: number; scale: number }>) => {
+    const nextScale =
+      partial.scale !== undefined
+        ? Math.min(4, Math.max(0.3, Number(partial.scale.toFixed(2))))
+        : transform.scale;
+    onChange({
+      croquisTransform: {
+        x: partial.x !== undefined ? Math.round(partial.x) : transform.x,
+        y: partial.y !== undefined ? Math.round(partial.y) : transform.y,
+        scale: nextScale,
+      },
+    });
+  };
+
+  const getCssScale = () => {
+    const el = canvasRef.current;
+    if (!el || el.offsetWidth === 0) return 1;
+    return el.getBoundingClientRect().width / el.offsetWidth;
+  };
+
+  const handleMovePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isPrintMode || selectedTool !== 'none') return;
+    // Only primary mouse button or touch
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = transform.x;
+    const origY = transform.y;
+    const cssScale = getCssScale();
+
+    setIsDragging(true);
+
+    const handlePointerMove = (moveEvt: PointerEvent) => {
+      const dx = (moveEvt.clientX - startX) / cssScale;
+      const dy = (moveEvt.clientY - startY) / cssScale;
+      onChange({
+        croquisTransform: {
+          x: Math.round(origX + dx),
+          y: Math.round(origY + dy),
+          scale: transform.scale,
+        },
+      });
+    };
+
+    const handlePointerUp = () => {
+      setIsDragging(false);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+  };
+
+  const handleResizePointerDown = (
+    e: React.PointerEvent<HTMLElement>,
+    dirX: 1 | -1 = 1,
+    dirY: 1 | -1 = 1
+  ) => {
+    if (isPrintMode) return;
+    e.stopPropagation();
+    e.preventDefault();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origScale = transform.scale;
+    const cssScale = getCssScale();
+
+    const handlePointerMove = (moveEvt: PointerEvent) => {
+      const dx = ((moveEvt.clientX - startX) / cssScale) * dirX;
+      const dy = ((moveEvt.clientY - startY) / cssScale) * dirY;
+      const delta = (dx + dy) / 220;
+      const nextScale = Math.min(4, Math.max(0.3, Number((origScale + delta).toFixed(2))));
+      onChange({
+        croquisTransform: {
+          x: transform.x,
+          y: transform.y,
+          scale: nextScale,
+        },
+      });
+    };
+
+    const handlePointerUp = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+  };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -100,6 +197,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
         onChange({
           croquisCustomImage: dataUrl,
           croquisPiezaTipo: 'custom',
+          croquisTransform: { x: 0, y: 0, scale: 1 },
         });
       }
     } catch (err) {
@@ -112,8 +210,9 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (selectedTool === 'none') return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.round(e.clientX - rect.left);
-    const y = Math.round(e.clientY - rect.top);
+    const cssScale = getCssScale();
+    const x = Math.round((e.clientX - rect.left) / cssScale);
+    const y = Math.round((e.clientY - rect.top) / cssScale);
 
     const labelMap = {
       markerA: 'A',
@@ -149,99 +248,169 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
     <div className="flex flex-col w-full flex-1 justify-between">
       {/* Interactive Controls (Hidden during print) */}
       {!isPrintMode && (
-        <div className="no-print bg-slate-50 border border-slate-300 rounded-md p-1.5 text-[11px] flex flex-wrap items-center justify-between gap-2 mb-2">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-700">Croquis:</span>
-            <select
-              value={data.croquisPiezaTipo}
-              onChange={(e) =>
-                onChange({
-                  croquisPiezaTipo: e.target.value as any,
-                  ...(e.target.value !== 'custom' ? { croquisCustomImage: null } : {}),
-                })
-              }
-              className="bg-white border border-slate-300 rounded px-2 py-0.5 text-[11px] focus:ring-1 focus:ring-blue-500 font-sans"
-            >
-              <option value="columna_laminada">Columna Laminada</option>
-              <option value="columna_els">Columna ELS</option>
-              <option value="viga_i">Viga Armada I / Doble T</option>
-              <option value="chapa_tope">Unión de Chapa a Tope</option>
-              <option value="custom">Subir Plano / Croquis Personalizado</option>
-            </select>
-
-            {data.croquisPiezaTipo === 'custom' && (
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 bg-white border border-slate-300 hover:bg-slate-100 px-2 py-0.5 rounded text-slate-700 font-medium"
+        <div className="no-print bg-slate-50 border border-slate-300 rounded-md p-1.5 text-[11px] flex flex-col gap-1.5 mb-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-slate-700">Croquis:</span>
+              <select
+                value={data.croquisPiezaTipo}
+                onChange={(e) =>
+                  onChange({
+                    croquisPiezaTipo: e.target.value as any,
+                    croquisTransform: { x: 0, y: 0, scale: 1 },
+                    ...(e.target.value !== 'custom' ? { croquisCustomImage: null } : {}),
+                  })
+                }
+                className="bg-white border border-slate-300 rounded px-2 py-0.5 text-[11px] focus:ring-1 focus:ring-blue-500 font-sans"
               >
-                <Upload className="w-3 h-3 text-blue-600" />
-                Cargar PDF / imagen
-              </button>
-            )}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,.pdf,application/pdf"
-              className="hidden"
-              onChange={handleImageUpload}
-            />
-          </div>
+                <option value="columna_laminada">Columna Laminada</option>
+                <option value="columna_els">Columna ELS</option>
+                <option value="viga_i">Viga Armada I / Doble T</option>
+                <option value="chapa_tope">Unión de Chapa a Tope</option>
+                <option value="custom">Subir Plano / Croquis Personalizado</option>
+              </select>
 
-          <div className="flex items-center gap-1">
-            <span className="font-semibold text-slate-700 mr-1">Marcar:</span>
-            {(['markerA', 'markerB', 'markerC', 'markerD'] as const).map((m) => (
+              {data.croquisPiezaTipo === 'custom' && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 bg-white border border-slate-300 hover:bg-slate-100 px-2 py-0.5 rounded text-slate-700 font-medium"
+                >
+                  <Upload className="w-3 h-3 text-blue-600" />
+                  Cargar PDF / imagen
+                </button>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,.pdf,application/pdf"
+                className="hidden"
+                onChange={handleImageUpload}
+              />
+            </div>
+
+            <div className="flex items-center gap-1">
+              <span className="font-semibold text-slate-700 mr-1">Marcar:</span>
+              {(['markerA', 'markerB', 'markerC', 'markerD'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setSelectedTool(selectedTool === m ? 'none' : m)}
+                  className={`px-1.5 py-0.5 rounded border font-semibold ${
+                    selectedTool === m
+                      ? 'bg-blue-600 text-white border-blue-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  +{m.replace('marker', '')}
+                </button>
+              ))}
               <button
-                key={m}
                 type="button"
-                onClick={() => setSelectedTool(selectedTool === m ? 'none' : m)}
+                onClick={() => setSelectedTool(selectedTool === 'falla' ? 'none' : 'falla')}
                 className={`px-1.5 py-0.5 rounded border font-semibold ${
-                  selectedTool === m
-                    ? 'bg-blue-600 text-white border-blue-700'
-                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  selectedTool === 'falla'
+                    ? 'bg-red-600 text-white border-red-700'
+                    : 'bg-white text-red-700 border-red-300 hover:bg-red-50'
                 }`}
               >
-                +{m.replace('marker', '')}
+                +Falla
               </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => setSelectedTool(selectedTool === 'falla' ? 'none' : 'falla')}
-              className={`px-1.5 py-0.5 rounded border font-semibold ${
-                selectedTool === 'falla'
-                  ? 'bg-red-600 text-white border-red-700'
-                  : 'bg-white text-red-700 border-red-300 hover:bg-red-50'
-              }`}
-            >
-              +Falla
-            </button>
-            {data.croquisAnnotations.length > 0 && (
+              {data.croquisAnnotations.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onChange({ croquisAnnotations: [] })}
+                  title="Limpiar anotaciones"
+                  className="p-0.5 rounded text-slate-500 hover:text-red-600 ml-0.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Move & Resize Controls Row */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200 text-[10.5px]">
+            <div className="flex items-center gap-1.5 text-slate-600">
+              <Move className="w-3.5 h-3.5 text-blue-600" />
+              <span>Arrastre el croquis para moverlo • Use las esquinas o el control para cambiar tamaño</span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => onChange({ croquisAnnotations: [] })}
-                title="Limpiar anotaciones"
-                className="p-0.5 rounded text-slate-500 hover:text-red-600 ml-0.5"
+                onClick={() => updateTransform({ scale: transform.scale - 0.1 })}
+                title="Reducir tamaño"
+                className="p-1 rounded bg-white border border-slate-300 hover:bg-slate-100 text-slate-700"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <ZoomOut className="w-3 h-3" />
               </button>
-            )}
+              <input
+                type="range"
+                min={30}
+                max={350}
+                step={5}
+                value={Math.round(transform.scale * 100)}
+                onChange={(e) => updateTransform({ scale: Number(e.target.value) / 100 })}
+                className="w-24 accent-blue-600 cursor-pointer"
+                title="Cambiar tamaño del croquis"
+              />
+              <button
+                type="button"
+                onClick={() => updateTransform({ scale: transform.scale + 0.1 })}
+                title="Aumentar tamaño"
+                className="p-1 rounded bg-white border border-slate-300 hover:bg-slate-100 text-slate-700"
+              >
+                <ZoomIn className="w-3 h-3" />
+              </button>
+              <span className="font-mono font-bold text-slate-700 w-10 text-center">
+                {Math.round(transform.scale * 100)}%
+              </span>
+              {(transform.x !== 0 || transform.y !== 0 || transform.scale !== 1) && (
+                <button
+                  type="button"
+                  onClick={() => onChange({ croquisTransform: { x: 0, y: 0, scale: 1 } })}
+                  className="px-1.5 py-0.5 rounded bg-white border border-slate-300 hover:bg-slate-100 text-slate-600 font-semibold"
+                  title="Centrar y restablecer tamaño"
+                >
+                  Restablecer
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Main Croquis Canvas Area */}
+      {/* Main Extended Croquis Canvas Area */}
       <div
+        ref={canvasRef}
         onClick={handleCanvasClick}
-        className={`relative w-full h-[460px] bg-white select-none overflow-hidden flex items-center justify-center ${
-          selectedTool !== 'none' ? 'cursor-crosshair ring-2 ring-blue-400' : ''
+        onPointerDown={handleMovePointerDown}
+        className={`relative w-full flex-1 min-h-[545px] print:min-h-[540px] bg-white select-none overflow-hidden flex items-center justify-center group ${
+          selectedTool !== 'none'
+            ? 'cursor-crosshair ring-2 ring-blue-400'
+            : !isPrintMode
+            ? isDragging
+              ? 'cursor-grabbing ring-1 ring-blue-300'
+              : 'cursor-grab hover:ring-1 hover:ring-slate-300'
+            : ''
         }`}
       >
-        {data.croquisPiezaTipo === 'custom' && data.croquisCustomImage ? (
-          <img
-            src={data.croquisCustomImage}
-            alt="Croquis personalizado"
-            className="w-full h-full object-contain p-2"
-          />
+        {/* Movable & Resizable Croquis Content Wrapper */}
+        <div
+          style={{
+            transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`,
+            transformOrigin: 'center center',
+          }}
+          className="relative w-full h-full flex items-center justify-center"
+        >
+          {data.croquisPiezaTipo === 'custom' && data.croquisCustomImage ? (
+            <img
+              src={data.croquisCustomImage}
+              alt="Croquis personalizado"
+              draggable={false}
+              className="w-full h-full object-contain pointer-events-none select-none"
+            />
         ) : data.croquisPiezaTipo === 'columna_laminada' ? (
           /* Columna Laminada CAD Schematic - Faithful Replica of PC_C41000 Page 2 */
           <svg viewBox="0 0 740 440" className="w-full h-full">
@@ -424,6 +593,21 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
             </g>
           </svg>
         )}
+        </div>
+
+        {/* Corner Resize Handles (when not zoomed beyond container) & Bottom-Right Resize Grip */}
+        {!isPrintMode && selectedTool === 'none' && (
+          <>
+            <div
+              onPointerDown={(e) => handleResizePointerDown(e, 1, 1)}
+              title="Arrastrar para cambiar el tamaño del croquis"
+              className="no-print absolute bottom-2 right-2 z-30 flex items-center gap-1 bg-white/90 hover:bg-blue-50 border border-slate-300 hover:border-blue-500 text-slate-700 hover:text-blue-700 rounded-md px-2 py-1 text-[10px] font-semibold shadow-sm cursor-nwse-resize opacity-75 group-hover:opacity-100 transition-opacity"
+            >
+              <Maximize2 className="w-3 h-3" />
+              <span>Tamaño</span>
+            </div>
+          </>
+        )}
 
         {/* Dynamic Annotations added by user */}
         {data.croquisAnnotations.map((ann) => (
@@ -452,7 +636,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
       </div>
 
       {/* Bottom Detail Stamp Boxes (A, B, C, D) matching PC_C41000 Page 2 */}
-      <div className="flex items-start justify-center gap-10 mt-3 mb-2 w-full px-4">
+      <div className="flex items-start justify-center gap-10 mt-2 mb-1 w-full px-4">
         <DetailBox
           label="A"
           espesor={data.detalleAEspesor}

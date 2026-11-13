@@ -39,7 +39,7 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
 
   return (
     <div className="sheet-page bg-white text-black p-6 font-sans text-xs mx-auto shadow-lg print:shadow-none print:p-0 border border-slate-300 print:border-none relative flex flex-col justify-between">
-      <div className="border-[1.8px] border-black flex flex-col h-full">
+      <div className="border-[1.8px] border-black flex flex-col flex-1">
         {/* ================= HEADER SECTION ================= */}
         <div className="grid grid-cols-12 border-b-[1.8px] border-black">
           {/* Logo Box */}
@@ -663,7 +663,7 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
                     onChange={(e) => onChange({ observacionesTextoAdicional: e.target.value })}
                     placeholder="Notas..."
                     rows={2}
-                    className="w-full border border-slate-200 print:border-none rounded p-0.5 text-[9px] focus:outline-none"
+                    className="w-full border border-slate-200 print:border-none rounded p-0.5 text-[9px] focus:outline-none print:placeholder:text-transparent"
                   />
                 </div>
 
@@ -716,7 +716,7 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
             <select
               value={data.resultadoEnsayo}
               onChange={(e) => onChange({ resultadoEnsayo: e.target.value as any })}
-              className="mt-1 w-full text-sm font-extrabold uppercase tracking-wide text-blue-900 border-none bg-transparent focus:outline-none cursor-pointer"
+              className="mt-1 w-full text-sm font-extrabold uppercase tracking-wide text-blue-900 border-none bg-transparent focus:outline-none cursor-pointer print:appearance-none"
             >
               <option value="">-- Sin dictamen --</option>
               <option value="APROBADO">APROBADO</option>

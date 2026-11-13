@@ -244,12 +244,13 @@ export default function App() {
     updateReport({
       croquisCustomImage: dataUrl,
       croquisPiezaTipo: 'custom',
+      croquisTransform: { x: 0, y: 0, scale: 1 },
     });
     showToast('Croquis cargado correctamente en la Página 2');
   };
 
   return (
-    <div className="min-h-screen bg-slate-200/90 flex flex-col font-sans selection:bg-blue-200">
+    <div className="min-h-screen bg-slate-200/90 print:bg-white print:min-h-0 flex flex-col font-sans selection:bg-blue-200">
       {/* Top Main Navigation Bar */}
       <Toolbar
         appMode={appMode}
@@ -276,7 +277,7 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl mx-auto w-full p-4 md:p-6 flex flex-col items-center">
+      <main className="flex-1 max-w-7xl mx-auto w-full p-4 md:p-6 print:p-0 print:m-0 print:max-w-none print:w-full print:block flex flex-col items-center">
         {/* MODE 1: TARJETAS DE CARGA (Card-based form) */}
         {appMode === 'cards' && (
           <div className="w-full animate-in fade-in duration-150">
@@ -353,9 +354,9 @@ export default function App() {
             </div>
 
             {/* Document Preview Pages */}
-            <div className="sheet-container flex flex-col items-center gap-8 w-full">
+            <div className="sheet-container flex flex-col items-center gap-8 print:gap-0 print:block w-full">
               {(activeView === 'both' || activeView === 'page1') && (
-                <div className="print-page-break w-full flex justify-center">
+                <div className={`${activeView === 'both' ? 'print-page-break' : ''} w-full flex justify-center print:block`}>
                   <ReportPage1
                     data={report}
                     onChange={updateReport}
@@ -365,7 +366,7 @@ export default function App() {
               )}
 
               {(activeView === 'both' || activeView === 'page2') && (
-                <div className="w-full flex justify-center">
+                <div className="w-full flex justify-center print:block">
                   <ReportPage2
                     data={report}
                     onChange={updateReport}
@@ -379,7 +380,7 @@ export default function App() {
 
         {/* MODE 3: VISTA DIVIDIDA (Cards on Left, Live Document on Right) */}
         {appMode === 'split' && (
-          <div className="w-full grid grid-cols-12 gap-6 items-start">
+          <div className="w-full grid grid-cols-12 gap-6 items-start print:hidden">
             {/* Left Column: Cards */}
             <div className="col-span-12 lg:col-span-6 h-[calc(100vh-140px)] overflow-y-auto pr-2">
               <CardsEditor
@@ -447,8 +448,8 @@ export default function App() {
           </div>
         )}
 
-        {/* ALWAYS PRESENT FOR PRINTING: Hidden in screen if in Cards mode, but active during print */}
-        {appMode === 'cards' && (
+        {/* ALWAYS PRESENT FOR PRINTING: Hidden in screen if in Cards or Split mode, active during print */}
+        {(appMode === 'cards' || appMode === 'split') && (
           <div className="hidden print:block w-full">
             <div className="print-page-break w-full">
               <ReportPage1

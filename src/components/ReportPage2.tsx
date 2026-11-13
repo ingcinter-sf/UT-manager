@@ -17,7 +17,7 @@ export const ReportPage2: React.FC<ReportPageProps> = ({
 }) => {
   return (
     <div className="sheet-page bg-white text-black p-6 font-sans text-xs mx-auto shadow-lg print:shadow-none print:p-0 border border-slate-300 print:border-none relative flex flex-col justify-between">
-      <div className="border-[1.8px] border-black flex flex-col h-full">
+      <div className="border-[1.8px] border-black flex flex-col flex-1">
         {/* ================= HEADER SECTION (Identical to Page 1 with "Página 2 de 2") ================= */}
         <div className="grid grid-cols-12 border-b-[1.8px] border-black">
           {/* Logo Box */}
@@ -237,7 +237,7 @@ export const ReportPage2: React.FC<ReportPageProps> = ({
         </div>
 
         {/* ================= CROQUIS DIAGRAM & 4 RECTANGLES A, B, C, D ================= */}
-        <div className="px-3 py-1 flex-1 flex flex-col justify-between">
+        <div className="px-2 pt-1 pb-0.5 flex-1 flex flex-col justify-between">
           <CroquisCanvas
             data={data}
             onChange={onChange}
@@ -246,7 +246,7 @@ export const ReportPage2: React.FC<ReportPageProps> = ({
         </div>
 
         {/* ================= FOOTER: ESPESOR ALA, ESPESOR PLACA & SUMATORIA LONGITUD ================= */}
-        <div className="mx-3 mb-3 border-[1.4px] border-black px-4 py-3 flex flex-col justify-center space-y-2.5 text-[11px]">
+        <div className="mx-3 mb-2.5 border-[1.4px] border-black px-4 py-2.5 flex flex-col justify-center space-y-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-14">
             <div className="flex items-center gap-1.5">
               <span>Espesor Ala (mm):</span>
