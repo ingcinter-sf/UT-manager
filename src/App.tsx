@@ -278,36 +278,6 @@ export default function App() {
     window.print();
   };
 
-  const handleResetSample = () => {
-    setActivePiezaId(null);
-    setReport({ ...modeloActualizadoReport });
-    showToast('Planilla cargada con el modelo actualizado PC_C41000 (PAE)');
-  };
-
-  const handleResetBlank = () => {
-    setActivePiezaId(null);
-    setReport(blankReport);
-    showToast('Nueva planilla en blanco lista para completar');
-  };
-
-  const handleDuplicateNext = () => {
-    const nextNumber = (parseInt(report.ensayoNumero, 10) || 0) + 1;
-    setReport((prev) => ({
-      ...prev,
-      ensayoNumero: nextNumber.toString(),
-      identificacionPieza: '',
-      tablaRegistro: blankReport.tablaRegistro,
-      tablaReparaciones: blankReport.tablaReparaciones,
-      croquisAnnotations: [],
-      detalleAStatus: 'VACIO',
-      detalleBStatus: 'VACIO',
-      detalleCStatus: 'VACIO',
-      detalleDStatus: 'VACIO',
-      resultadoEnsayo: '',
-    }));
-    showToast(`Creado nuevo ensayo consecutivo: UT Nº ${nextNumber}`);
-  };
-
   const handleExportJson = () => {
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(report, null, 2));
     const downloadAnchor = document.createElement('a');
@@ -357,17 +327,11 @@ export default function App() {
       <Toolbar
         appMode={appMode}
         setAppMode={setAppMode}
-        activeView={activeView}
-        setActiveView={setActiveView}
         onPrint={handlePrint}
-        onResetSample={handleResetSample}
-        onResetBlank={handleResetBlank}
-        onDuplicateNext={handleDuplicateNext}
         onExportJson={handleExportJson}
         onImportJson={handleImportJson}
         onOpenPdfComparison={() => setShowOriginalPdfModal(true)}
         onUploadCroquis={handleUploadCroquis}
-        report={report}
       />
 
       {/* Toast Alert */}

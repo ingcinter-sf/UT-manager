@@ -350,7 +350,7 @@ export const buildReportForPieza = (
     empalmeATope: caratula.empalmeATope,
     croquisPiezaTipo: caratula.croquisPiezaTipo,
     croquisCustomImage: caratula.croquisCustomImage ?? null,
-    numeroDetalles: caratula.numeroDetalles,
+    numeroDetalles: baseBlankReport.numeroDetalles,
     indicacionesNoRelevantes: '',
     resultadoEnsayo: '',
     showOkStampTabla1: false,

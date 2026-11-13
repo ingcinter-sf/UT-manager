@@ -1,7 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { 
   Printer, 
-  Copy, 
   Download, 
   Upload, 
   Eye, 
@@ -19,33 +18,21 @@ export type MainAppMode = 'obras' | 'cards' | 'preview' | 'split';
 interface ToolbarProps {
   appMode: MainAppMode;
   setAppMode: (mode: MainAppMode) => void;
-  activeView: 'both' | 'page1' | 'page2';
-  setActiveView: (view: 'both' | 'page1' | 'page2') => void;
   onPrint: () => void;
-  onResetSample: () => void;
-  onResetBlank: () => void;
-  onDuplicateNext: () => void;
   onExportJson: () => void;
   onImportJson: (data: ReportData) => void;
   onOpenPdfComparison: () => void;
   onUploadCroquis: (dataUrl: string) => void;
-  report: ReportData;
 }
 
 export const Toolbar: React.FC<ToolbarProps> = ({
   appMode,
   setAppMode,
-  activeView,
-  setActiveView,
   onPrint,
-  onResetSample,
-  onResetBlank,
-  onDuplicateNext,
   onExportJson,
   onImportJson,
   onOpenPdfComparison,
   onUploadCroquis,
-  report,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const croquisInputRef = useRef<HTMLInputElement>(null);
@@ -97,18 +84,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-bold text-sm text-slate-100 tracking-tight">
-                CINTER • END Ultrasonido
-              </h1>
-              <span className="bg-blue-900/80 text-blue-300 text-[10px] font-mono px-1.5 py-0.5 rounded border border-blue-700/50">
-                {report.codigoDoc || 'RFA-09-52-01/07'}
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400">
-              Obra: <span className="text-white font-semibold">{report.obra || 'S/N'}</span> | Pieza:{' '}
-              <span className="text-white font-semibold">{report.identificacionPieza || '-'}</span> (UT Nº{' '}
-              {report.ensayoNumero || '-'})
+            <h1 className="font-bold text-sm text-slate-100 tracking-tight">
+              CINTER • Oficina de END
+            </h1>
+            <p className="text-[11px] text-slate-300 font-medium">
+              UT Manager
             </p>
           </div>
         </div>
@@ -170,37 +150,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
         {/* Right Action Tools & Primary CTA */}
         <div className="flex items-center gap-2 text-xs flex-wrap">
-          {/* Quick presets */}
-          <div className="flex items-center gap-1 bg-slate-800/80 p-0.5 rounded-lg border border-slate-700">
-            <button
-              type="button"
-              onClick={onResetSample}
-              title="Cargar planilla modelo actualizada PC_C41000 (PAE)"
-              className="px-2 py-1.5 text-slate-300 hover:text-white hover:bg-slate-700 rounded text-[11px] font-medium"
-            >
-              Modelo PAE
-            </button>
-            <button
-              type="button"
-              onClick={onResetBlank}
-              title="Limpiar para un nuevo ensayo en blanco"
-              className="px-2 py-1.5 text-slate-300 hover:text-white hover:bg-slate-700 rounded text-[11px] font-medium"
-            >
-              En Blanco
-            </button>
-            <button
-              type="button"
-              onClick={onDuplicateNext}
-              title="Crear siguiente ensayo (+1 correlativo)"
-              className="px-2 py-1.5 text-blue-300 hover:text-white hover:bg-slate-700 rounded text-[11px] font-medium inline-flex items-center gap-1"
-            >
-              <Copy className="w-3 h-3" />
-              <span>Siguiente</span>
-            </button>
-          </div>
-
-          <div className="h-5 w-px bg-slate-700 mx-1 hidden sm:block" />
-
           {/* Compare with original PDF & Upload new PDF/Image Croquis */}
           <button
             type="button"

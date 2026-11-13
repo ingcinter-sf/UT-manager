@@ -435,8 +435,6 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               {selectedCaratula.empalmeATope && <span>Empalme a tope</span>}
               <span aria-hidden="true">·</span>
               <span>Croquis: {CROQUIS_LABELS[selectedCaratula.croquisPiezaTipo]}</span>
-              <span aria-hidden="true">·</span>
-              <span>{selectedCaratula.numeroDetalles} detalles</span>
             </div>
           </div>
 
@@ -960,7 +958,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                         />
                       </label>
 
-                      <div>
+                      <div className="col-span-2">
                         <label className="block text-[11px] font-medium text-slate-500 mb-1">
                           Croquis predeterminado
                         </label>
@@ -971,7 +969,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                               croquisPiezaTipo: e.target.value as ReportData['croquisPiezaTipo'],
                             })
                           }
-                          className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-800 bg-white"
+                          className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-white"
                         >
                           <option value="columna_laminada">Columna Laminada</option>
                           <option value="columna_els">Columna ELS</option>
@@ -979,44 +977,6 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                           <option value="chapa_tope">Unión de Chapa a Tope</option>
                           <option value="custom">Plano Personalizado</option>
                         </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                          Sectores / Detalles
-                        </label>
-                        <div className="flex bg-slate-100 p-0.5 rounded-lg text-xs">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleUpdateCaratula(selectedObra.id, car.id, {
-                                numeroDetalles: 2,
-                              })
-                            }
-                            className={`flex-1 py-1 rounded font-semibold ${
-                              car.numeroDetalles === 2
-                                ? 'bg-white text-slate-900 shadow-sm'
-                                : 'text-slate-600'
-                            }`}
-                          >
-                            2 (A-B)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleUpdateCaratula(selectedObra.id, car.id, {
-                                numeroDetalles: 4,
-                              })
-                            }
-                            className={`flex-1 py-1 rounded font-semibold ${
-                              car.numeroDetalles === 4
-                                ? 'bg-white text-slate-900 shadow-sm'
-                                : 'text-slate-600'
-                            }`}
-                          >
-                            4 (A-D)
-                          </button>
-                        </div>
                       </div>
                     </div>
 
