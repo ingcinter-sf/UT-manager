@@ -155,7 +155,146 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
 
   const [minVisibleRows, setMinVisibleRows] = useState(3);
 
-  const lugarOptions = data.numeroDetalles === 2 ? ['A', 'B'] : ['A', 'B', 'C', 'D'];
+  const lugarOptions: Array<'A' | 'B' | 'C' | 'D'> =
+    data.numeroDetalles === 2 ? ['A', 'B'] : ['A', 'B', 'C', 'D'];
+
+  const detalleFieldMap = {
+    A: 'detalleAStatus',
+    B: 'detalleBStatus',
+    C: 'detalleCStatus',
+    D: 'detalleDStatus',
+  } as const;
+
+  const activeFlawRows = data.tablaRegistro.filter((r) => hasEnsayoRowData(r));
+  const hasAnyFlaws = activeFlawRows.length > 0;
+  const allActiveNonNaAreOk =
+    lugarOptions.some((sec) => data[detalleFieldMap[sec]] !== 'NA') &&
+    lugarOptions.every(
+      (sec) => data[detalleFieldMap[sec]] === 'OK' || data[detalleFieldMap[sec]] === 'NA'
+    );
+  const isOkGeneralActive = !hasAnyFlaws && allActiveNonNaAreOk && data.showOkStampTabla1;
+
+  const handleOkGeneral = () => {
+    if (hasAnyFlaws) return;
+    const updates: Partial<ReportData> = {};
+    if (isOkGeneralActive) {
+      for (const sec of lugarOptions) {
+        const key = detalleFieldMap[sec];
+        if (data[key] !== 'NA') {
+          updates[key] = 'VACIO';
+        }
+      }
+      updates.showOkStampTabla1 = false;
+      if (data.resultadoEnsayo === 'APROBADO') {
+        updates.resultadoEnsayo = '';
+      }
+    } else {
+      for (const sec of lugarOptions) {
+        const key = detalleFieldMap[sec];
+        if (data[key] !== 'NA') {
+          updates[key] = 'OK';
+        }
+      }
+      updates.showOkStampTabla1 = true;
+      updates.resultadoEnsayo = 'APROBADO';
+    }
+    onChange(updates);
+  };
+
+  const handleDetailZonaOk = (sector: 'A' | 'B' | 'C' | 'D') => {
+    const key = detalleFieldMap[sector];
+    if (data[key] === 'NA') return;
+
+    const sectorHasFlaws = data.tablaRegistro.some(
+      (r) => hasEnsayoRowData(r) && r.lugarEnsayo.trim().toUpperCase() === sector
+    );
+
+    if (sectorHasFlaws) {
+      const cleanedRows = data.tablaRegistro.map((r) =>
+        r.lugarEnsayo.trim().toUpperCase() === sector
+          ? {
+              ...r,
+              lugarEnsayo: '',
+              numFallas: '',
+              profundidad: '',
+              longitudAprox: '',
+              gradoFallas: '',
+              confirmada: false,
+              reparacionConfirmada: false,
+            }
+          : r
+      );
+      onChange({
+        tablaRegistro: normalizeCorrelativeFallas(cleanedRows),
+        [key]: 'OK',
+      });
+      return;
+    }
+
+    const nextStatus: DetailStatus = data[key] === 'OK' ? 'VACIO' : 'OK';
+    onChange({
+      [key]: nextStatus,
+      ...(nextStatus === 'VACIO' && data.resultadoEnsayo === 'APROBADO' && !hasAnyFlaws
+        ? { resultadoEnsayo: '' }
+        : {}),
+    });
+  };
+
+  const handleDetailFallaConfirmada = (sector: 'A' | 'B' | 'C' | 'D') => {
+    const key = detalleFieldMap[sector];
+    if (data[key] === 'NA') return;
+
+    const existingIndices = data.tablaRegistro
+      .map((r, i) => (r.lugarEnsayo.trim().toUpperCase() === sector && hasEnsayoRowData(r) ? i : -1))
+      .filter((i) => i !== -1);
+
+    let rawUpdated: EnsayoRow[];
+    if (existingIndices.length > 0) {
+      rawUpdated = data.tablaRegistro.map((r, i) =>
+        existingIndices.includes(i)
+          ? { ...r, confirmada: true, reparacionConfirmada: false }
+          : r
+      );
+    } else {
+      const firstEmptyIdx = data.tablaRegistro.findIndex(
+        (r) => !hasEnsayoRowData(r) && !r.numFallas
+      );
+      if (firstEmptyIdx === -1) return;
+      setMinVisibleRows((prev) => Math.max(prev, firstEmptyIdx + 1));
+      rawUpdated = data.tablaRegistro.map((r, i) =>
+        i === firstEmptyIdx
+          ? { ...r, lugarEnsayo: sector, confirmada: true, reparacionConfirmada: false }
+          : r
+      );
+    }
+
+    onChange({
+      tablaRegistro: normalizeCorrelativeFallas(rawUpdated),
+      indicacionesNoRelevantes: 'NO',
+      ...(data.resultadoEnsayo === 'APROBADO' || data.resultadoEnsayo === ''
+        ? { resultadoEnsayo: 'CONDICIONAL' }
+        : {}),
+    });
+  };
+
+  const handleDetailReparacionOk = (sector: 'A' | 'B' | 'C' | 'D') => {
+    const key = detalleFieldMap[sector];
+    if (data[key] === 'NA') return;
+
+    const hasSectorFlaw = data.tablaRegistro.some(
+      (r) => r.lugarEnsayo.trim().toUpperCase() === sector && hasEnsayoRowData(r)
+    );
+    if (!hasSectorFlaw) return;
+
+    const rawUpdated = data.tablaRegistro.map((r) =>
+      r.lugarEnsayo.trim().toUpperCase() === sector && hasEnsayoRowData(r)
+        ? { ...r, confirmada: true, reparacionConfirmada: true }
+        : r
+    );
+    onChange({
+      tablaRegistro: normalizeCorrelativeFallas(rawUpdated),
+    });
+  };
 
   const handleRowFieldChange = (
     idx: number,
@@ -852,27 +991,139 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
 
         {/* TARJETA 5: TABLA DE FALLAS Y OBSERVACIONES */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col">
-          <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between">
+          <div className="bg-slate-50 border-b border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-red-100 text-red-700 flex items-center justify-center font-bold">
                 <AlertTriangle className="w-4 h-4" />
               </div>
               <div>
                 <h3 className="font-bold text-sm text-slate-900">5. Tabla Registro de Fallas</h3>
-                <p className="text-[11px] text-slate-500">Indicaciones registradas en tabla</p>
+                <p className="text-[11px] text-slate-500">Indicaciones, estado por detalle y OK general</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleAddFalla}
-              className="inline-flex items-center gap-1 bg-red-600 hover:bg-red-700 text-white px-2.5 py-1 rounded-lg text-xs font-semibold shadow-sm transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Agregar Fila</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleOkGeneral}
+                disabled={hasAnyFlaws}
+                title={
+                  hasAnyFlaws
+                    ? 'Disponible solo cuando no hay fallas registradas en la tabla'
+                    : 'Sellar OK en Tabla Registro de Ensayo y en todos los detalles del croquis'
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold border transition-all ${
+                  hasAnyFlaws
+                    ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                    : isOkGeneralActive
+                    ? 'bg-blue-700 text-white border-blue-800 shadow-sm hover:bg-blue-800'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 shadow-sm'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{isOkGeneralActive ? 'OK General ✓' : 'OK General'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleAddFalla}
+                className="inline-flex items-center gap-1 bg-red-600 hover:bg-red-700 text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Agregar Fila</span>
+              </button>
+            </div>
           </div>
 
-          <div className="p-5 space-y-3 flex-1 text-xs">
+          <div className="p-5 space-y-3.5 flex-1 text-xs">
+            {/* Control individual por cada detalle (A, B, C, D) */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-slate-700">
+                  Evaluación individual por detalle ({lugarOptions.join(' - ')})
+                </span>
+                <span className="text-[10px] text-slate-500">
+                  Sella automáticamente en el croquis
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                {lugarOptions.map((sec) => {
+                  const status = data[detalleFieldMap[sec]];
+                  const isNA = status === 'NA';
+                  const isZonaOk = status === 'OK';
+                  const isFalla = status === 'REPARAR';
+                  const isRepOk = status === 'REP_OK';
+                  const sectorHasFlaw = activeFlawRows.some(
+                    (r) => r.lugarEnsayo.trim().toUpperCase() === sec
+                  );
+
+                  return (
+                    <div
+                      key={sec}
+                      className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="w-5 h-5 rounded-full bg-blue-800 text-white font-bold text-[10.5px] flex items-center justify-center">
+                          {sec}
+                        </span>
+                        <span className="font-bold text-slate-800 text-[11px]">Detalle {sec}</span>
+                      </div>
+
+                      {isNA ? (
+                        <span className="px-2.5 py-0.5 rounded bg-slate-200 text-slate-600 font-bold text-[10px]">
+                          N/A
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleDetailZonaOk(sec)}
+                            className={`px-2 py-1 rounded-md border text-[10px] font-bold transition-all ${
+                              isZonaOk
+                                ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                                : 'bg-white text-blue-700 border-blue-300 hover:bg-blue-50'
+                            }`}
+                          >
+                            Zona OK
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDetailFallaConfirmada(sec)}
+                            className={`px-2 py-1 rounded-md border text-[10px] font-bold transition-all ${
+                              isFalla
+                                ? 'bg-red-600 text-white border-red-700 shadow-xs'
+                                : 'bg-white text-red-700 border-red-300 hover:bg-red-50'
+                            }`}
+                          >
+                            Falla Confirmada
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDetailReparacionOk(sec)}
+                            disabled={!sectorHasFlaw}
+                            title={
+                              sectorHasFlaw
+                                ? `Confirmar reparación en detalle ${sec}`
+                                : 'Primero registre o confirme una falla en este detalle'
+                            }
+                            className={`px-2 py-1 rounded-md border text-[10px] font-bold transition-all ${
+                              !sectorHasFlaw
+                                ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                : isRepOk
+                                ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                                : 'bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50'
+                            }`}
+                          >
+                            Reparación OK
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Column labels */}
             <div className="grid grid-cols-12 gap-1.5 px-2 text-[10px] font-bold text-slate-500 uppercase tracking-tight">
               <div className="col-span-1 text-center">Nº</div>
@@ -887,7 +1138,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
               {data.tablaRegistro.slice(0, visibleRowCount).map((row, idx) => {
                 const isCustomLugar =
                   Boolean(row.lugarEnsayo) &&
-                  !lugarOptions.includes(row.lugarEnsayo.trim().toUpperCase());
+                  !(lugarOptions as readonly string[]).includes(row.lugarEnsayo.trim().toUpperCase());
 
                 return (
                   <div
@@ -971,34 +1222,68 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                       </div>
                     </div>
 
-                    {/* Confirmation Action Buttons Row */}
-                    <div className="flex items-center gap-2 pt-0.5">
+                    {/* Confirmation Action Buttons Row: Zona OK / Falla Confirmada / Reparación OK */}
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sec = row.lugarEnsayo.trim().toUpperCase();
+                          if (sec === 'A' || sec === 'B' || sec === 'C' || sec === 'D') {
+                            onChange({
+                              tablaRegistro: normalizeCorrelativeFallas(
+                                data.tablaRegistro.map((r, i) =>
+                                  i === idx
+                                    ? {
+                                        ...r,
+                                        lugarEnsayo: '',
+                                        numFallas: '',
+                                        profundidad: '',
+                                        longitudAprox: '',
+                                        gradoFallas: '',
+                                        confirmada: false,
+                                        reparacionConfirmada: false,
+                                      }
+                                    : r
+                                )
+                              ),
+                              [detalleFieldMap[sec]]: 'OK',
+                            });
+                          } else {
+                            handleClearFallaRow(idx);
+                          }
+                        }}
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1 px-1.5 rounded-lg border text-[10px] font-bold transition-all bg-white text-blue-700 border-blue-300 hover:bg-blue-50"
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>Zona OK</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => handleConfirmarFalla(idx)}
-                        className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg border text-[10.5px] font-bold transition-all ${
-                          row.confirmada
+                        className={`flex-1 inline-flex items-center justify-center gap-1 py-1 px-1.5 rounded-lg border text-[10px] font-bold transition-all ${
+                          row.confirmada && !row.reparacionConfirmada
                             ? 'bg-red-600 text-white border-red-700 shadow-xs'
+                            : row.confirmada
+                            ? 'bg-red-50 text-red-700 border-red-300'
                             : 'bg-white text-red-700 border-red-300 hover:bg-red-50'
                         }`}
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>{row.confirmada ? 'Falla Confirmada' : 'Confirmar Falla'}</span>
+                        <AlertTriangle className="w-3 h-3" />
+                        <span>Falla Confirmada</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => handleConfirmarReparacion(idx)}
-                        className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg border text-[10.5px] font-bold transition-all ${
+                        className={`flex-1 inline-flex items-center justify-center gap-1 py-1 px-1.5 rounded-lg border text-[10px] font-bold transition-all ${
                           row.reparacionConfirmada
                             ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
                             : 'bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50'
                         }`}
                       >
-                        <Wrench className="w-3.5 h-3.5" />
-                        <span>
-                          {row.reparacionConfirmada ? 'Reparación OK ✓' : 'Confirmar Reparación'}
-                        </span>
+                        <Wrench className="w-3 h-3" />
+                        <span>Reparación OK</span>
                       </button>
                     </div>
                   </div>

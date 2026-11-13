@@ -238,7 +238,7 @@ export const syncSectorsFromTablaRegistro = (data: ReportData): ReportData => {
     for (const sector of activeSectors) {
       const field = SECTOR_FIELD_MAP[sector];
       if (updated[field] === 'REPARAR' || updated[field] === 'REP_OK') {
-        updated[field] = 'OK';
+        updated[field] = 'VACIO';
       }
     }
   }
