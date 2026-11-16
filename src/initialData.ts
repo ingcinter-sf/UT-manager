@@ -39,7 +39,7 @@ export const modeloActualizadoReport: ReportData = {
   gananciaReferencia: '',
   gananciaExploracion: '',
   correccionTransferencia: '',
-  rangoAplicado: '200',
+  rangoAplicado: '0 - 200',
   gananciaBarrido: '',
 
   soldadorCuno: '',
@@ -112,7 +112,7 @@ export const sampleComaReport: ReportData = {
   gananciaReferencia: '52',
   gananciaExploracion: '58',
   correccionTransferencia: '2',
-  rangoAplicado: '0-60',
+  rangoAplicado: '0 - 60',
   gananciaBarrido: '4',
 
   soldadorCuno: 'SANDOVAL (23)',

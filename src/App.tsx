@@ -16,10 +16,12 @@ import {
   buildReportForPieza,
   calculateGananciaExploracion,
   computeEspesoresEvaluadosFromDetalles,
+  computeRangoAplicadoFromThicknesses,
   computeShowOkStamp,
   computeSumatoriaLongSold,
-  getMaxThicknessFromDetalles,
-  getSuggestedRangeByThickness,
+  formatRangoAplicado,
+  getActiveDetailThicknesses,
+  getSuggestedRangoFromEspesores,
   hasAnyDetailLongSold,
   hasEnsayoRowData,
   normalizeCorrelativeFallas,
@@ -48,10 +50,23 @@ const ensureCorrelativeFallas = (data: ReportData): ReportData => {
     ? syncSectorsFromTablaRegistro(withNumbers)
     : withNumbers;
   const computedEspesores = computeEspesoresEvaluadosFromDetalles(synced);
-  if (computedEspesores) {
-    return { ...synced, espesoresEvaluados: computedEspesores };
-  }
-  return synced;
+  const nextEspesores = computedEspesores || synced.espesoresEvaluados;
+  const computedRango = computedEspesores
+    ? getSuggestedRangoFromEspesores(computedEspesores)
+    : null;
+  const formattedExistingRango = synced.rangoAplicado
+    ? formatRangoAplicado(synced.rangoAplicado)
+    : '';
+  const shouldUseComputedRango =
+    Boolean(computedRango) &&
+    (!formattedExistingRango ||
+      (!formattedExistingRango.includes('/') && Boolean(computedRango?.includes('/'))));
+
+  return {
+    ...synced,
+    espesoresEvaluados: nextEspesores,
+    rangoAplicado: shouldUseComputedRango ? computedRango || '' : formattedExistingRango,
+  };
 };
 
 export default function App() {
@@ -173,15 +188,16 @@ export default function App() {
         const aggregated = computeEspesoresEvaluadosFromDetalles(next);
         next.espesoresEvaluados = aggregated;
         if (!('rangoAplicado' in updated)) {
-          const maxThickness = getMaxThicknessFromDetalles(next);
-          const suggested = getSuggestedRangeByThickness(maxThickness);
-          if (suggested !== null) {
-            next.rangoAplicado = suggested;
+          const computedRange = computeRangoAplicadoFromThicknesses(
+            getActiveDetailThicknesses(next)
+          );
+          if (computedRange) {
+            next.rangoAplicado = computedRange;
           }
         }
       } else if ('espesoresEvaluados' in updated && !('rangoAplicado' in updated)) {
-        // Auto-suggest range based on selected thickness
-        const suggested = getSuggestedRangeByThickness(next.espesoresEvaluados);
+        // Auto-suggest range(s) based on selected thickness(es)
+        const suggested = getSuggestedRangoFromEspesores(next.espesoresEvaluados);
         if (suggested !== null) {
           next.rangoAplicado = suggested;
         }

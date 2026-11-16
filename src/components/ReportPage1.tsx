@@ -5,6 +5,7 @@ import { InspectorStamp, CircularOkStamp } from './InspectorStamp';
 import {
   calculateGananciaExploracion,
   ESPESOR_RANGO_OPTIONS,
+  formatRangoAplicado,
   normalizeCorrelativeFallas,
 } from '../utils';
 
@@ -289,15 +290,27 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
                 />
                 <span className="font-bold">dB</span>
               </div>
-              <div className="col-span-6 flex items-center gap-1">
-                <span className="font-bold underline underline-offset-2">
+              <div className="col-span-6 flex items-center gap-1 min-w-0">
+                <span className="font-bold underline underline-offset-2 whitespace-nowrap">
                   Rango aplicado (mm):
                 </span>
                 <input
                   type="text"
                   value={data.rangoAplicado}
                   onChange={(e) => onChange({ rangoAplicado: e.target.value })}
-                  className="w-24 text-left font-bold px-1 focus:bg-yellow-50 focus:outline-none text-blue-900"
+                  onBlur={(e) => {
+                    const formatted = formatRangoAplicado(e.target.value);
+                    if (formatted !== e.target.value) {
+                      onChange({ rangoAplicado: formatted });
+                    }
+                  }}
+                  className={`flex-1 min-w-0 text-left font-bold px-1 focus:bg-yellow-50 focus:outline-none text-blue-900 ${
+                    (data.rangoAplicado || '').length > 24
+                      ? 'text-[9.5px]'
+                      : (data.rangoAplicado || '').length > 15
+                      ? 'text-[10px]'
+                      : 'text-[11px]'
+                  }`}
                 />
               </div>
             </div>

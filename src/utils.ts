@@ -272,23 +272,56 @@ export interface ThicknessRangeOption {
 }
 
 export const ESPESOR_RANGO_OPTIONS: ThicknessRangeOption[] = [
-  { thickness: '7.9', inches: '5/16"', label: '7.9 mm (5/16")', range: '75', altRange: '100' },
-  { thickness: '9.5', inches: '3/8"', label: '9.5 mm (3/8")', range: '100' },
-  { thickness: '11.1', inches: '7/16"', label: '11.1 mm (7/16")', range: '100', altRange: '125' },
-  { thickness: '12.7', inches: '1/2"', label: '12.7 mm (1/2")', range: '100', altRange: '125' },
-  { thickness: '14.3', inches: '9/16"', label: '14.3 mm (9/16")', range: '125', altRange: '150' },
-  { thickness: '15.9', inches: '5/8"', label: '15.9 mm (5/8")', range: '150' },
-  { thickness: '17.5', inches: '11/16"', label: '17.5 mm (11/16")', range: '150', altRange: '175' },
-  { thickness: '19.1', inches: '3/4"', label: '19.1 mm (3/4")', range: '175', altRange: '200' },
-  { thickness: '20.6', inches: '13/16"', label: '20.6 mm (13/16")', range: '175', altRange: '200' },
-  { thickness: '22.2', inches: '7/8"', label: '22.2 mm (7/8")', range: '200' },
-  { thickness: '23.8', inches: '15/16"', label: '23.8 mm (15/16")', range: '200', altRange: '225' },
-  { thickness: '25.4', inches: '1"', label: '25.4 mm (1")', range: '200', altRange: '225' },
-  { thickness: '28.6', inches: '1-1/8"', label: '28.6 mm (1-1/8")', range: '250' },
-  { thickness: '31.8', inches: '1-1/4"', label: '31.8 mm (1-1/4")', range: '250', altRange: '275' },
-  { thickness: '34.9', inches: '1-3/8"', label: '34.9 mm (1-3/8")', range: '275', altRange: '300' },
-  { thickness: '38.1', inches: '1-1/2"', label: '38.1 mm (1-1/2")', range: '300' },
+  { thickness: '7.9', inches: '5/16"', label: '7.9 mm (5/16")', range: '0 - 75', altRange: '0 - 100' },
+  { thickness: '9.5', inches: '3/8"', label: '9.5 mm (3/8")', range: '0 - 100' },
+  { thickness: '11.1', inches: '7/16"', label: '11.1 mm (7/16")', range: '0 - 100', altRange: '0 - 125' },
+  { thickness: '12.7', inches: '1/2"', label: '12.7 mm (1/2")', range: '0 - 100', altRange: '0 - 125' },
+  { thickness: '14.3', inches: '9/16"', label: '14.3 mm (9/16")', range: '0 - 125', altRange: '0 - 150' },
+  { thickness: '15.9', inches: '5/8"', label: '15.9 mm (5/8")', range: '0 - 150' },
+  { thickness: '17.5', inches: '11/16"', label: '17.5 mm (11/16")', range: '0 - 150', altRange: '0 - 175' },
+  { thickness: '19.1', inches: '3/4"', label: '19.1 mm (3/4")', range: '0 - 175', altRange: '0 - 200' },
+  { thickness: '20.6', inches: '13/16"', label: '20.6 mm (13/16")', range: '0 - 175', altRange: '0 - 200' },
+  { thickness: '22.2', inches: '7/8"', label: '22.2 mm (7/8")', range: '0 - 200' },
+  { thickness: '23.8', inches: '15/16"', label: '23.8 mm (15/16")', range: '0 - 200', altRange: '0 - 225' },
+  { thickness: '25.4', inches: '1"', label: '25.4 mm (1")', range: '0 - 200', altRange: '0 - 225' },
+  { thickness: '28.6', inches: '1-1/8"', label: '28.6 mm (1-1/8")', range: '0 - 250' },
+  { thickness: '31.8', inches: '1-1/4"', label: '31.8 mm (1-1/4")', range: '0 - 250', altRange: '0 - 275' },
+  { thickness: '34.9', inches: '1-3/8"', label: '34.9 mm (1-3/8")', range: '0 - 275', altRange: '0 - 300' },
+  { thickness: '38.1', inches: '1-1/2"', label: '38.1 mm (1-1/2")', range: '0 - 300' },
 ];
+
+export const formatSingleRange = (raw: string): string => {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (/^\d+(?:[.,]\d+)?$/.test(trimmed)) {
+    return `0 - ${trimmed}`;
+  }
+  const dashMatch = trimmed.match(/^(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)$/);
+  if (dashMatch) {
+    return `${dashMatch[1]} - ${dashMatch[2]}`;
+  }
+  return trimmed;
+};
+
+export const formatRangoAplicado = (raw: string): string => {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const parts = trimmed
+    .split('/')
+    .map((p) => formatSingleRange(p))
+    .filter(Boolean);
+  return parts.join(' / ');
+};
+
+const extractRangeSortValue = (rangeStr: string): number => {
+  const match = rangeStr.match(/-\s*(\d+(?:[.,]\d+)?)/);
+  if (match) {
+    const val = parseFloat(match[1].replace(',', '.'));
+    return isNaN(val) ? Number.MAX_SAFE_INTEGER : val;
+  }
+  const num = parseFloat(rangeStr.replace(',', '.'));
+  return isNaN(num) ? Number.MAX_SAFE_INTEGER : num;
+};
 
 export const getThicknessOption = (thickness: string): ThicknessRangeOption | null => {
   const normalized = (thickness || '').trim().replace(',', '.');
@@ -298,6 +331,28 @@ export const getThicknessOption = (thickness: string): ThicknessRangeOption | nu
 export const getSuggestedRangeByThickness = (thickness: string): string | null => {
   const match = getThicknessOption(thickness);
   return match ? match.range : null;
+};
+
+export const computeRangoAplicadoFromThicknesses = (thicknesses: string[]): string => {
+  const uniqueRanges: string[] = [];
+  for (const thickness of thicknesses) {
+    const range = getSuggestedRangeByThickness(thickness);
+    if (range && !uniqueRanges.includes(range)) {
+      uniqueRanges.push(range);
+    }
+  }
+  uniqueRanges.sort((a, b) => extractRangeSortValue(a) - extractRangeSortValue(b));
+  return uniqueRanges.join(' / ');
+};
+
+export const getSuggestedRangoFromEspesores = (espesores: string): string | null => {
+  const parts = (espesores || '')
+    .split('/')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+  const computed = computeRangoAplicadoFromThicknesses(parts);
+  return computed || null;
 };
 
 /**
