@@ -25,6 +25,7 @@ import {
   hasAnyDetailLongSold,
   hasEnsayoRowData,
   normalizeCorrelativeFallas,
+  syncObraWithReportUpdate,
   syncSectorsFromTablaRegistro,
 } from './utils';
 import {
@@ -87,7 +88,45 @@ export default function App() {
       const saved = localStorage.getItem(OBRAS_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const merged = parsed.map((obra: ObraItem) => {
+            const seed = initialObras.find(
+              (s) => s.nombre.trim().toUpperCase() === (obra.nombre || '').trim().toUpperCase()
+            );
+            if (!seed) return obra;
+            const needsHojas =
+              (!obra.hojasResumen || obra.hojasResumen.length === 0) &&
+              Boolean(seed.hojasResumen && seed.hojasResumen.length > 0);
+            const enrichedCaratulas = obra.caratulas.map((car) => {
+              const seedCar = seed.caratulas.find(
+                (sc) => sc.letra.trim().toUpperCase() === car.letra.trim().toUpperCase()
+              );
+              if (
+                seedCar &&
+                car.ultimoEnsayoRegistrado === undefined &&
+                seedCar.ultimoEnsayoRegistrado !== undefined
+              ) {
+                return { ...car, ultimoEnsayoRegistrado: seedCar.ultimoEnsayoRegistrado };
+              }
+              return car;
+            });
+            return {
+              ...obra,
+              caratulas: enrichedCaratulas,
+              hojasResumen: needsHojas ? seed.hojasResumen : obra.hojasResumen,
+            };
+          });
+          for (const seed of initialObras) {
+            const exists = merged.some(
+              (o: ObraItem) =>
+                (o.nombre || '').trim().toUpperCase() === seed.nombre.trim().toUpperCase()
+            );
+            if (!exists) {
+              merged.unshift(seed);
+            }
+          }
+          return merged;
+        }
       }
     } catch (e) {
       console.warn('Could not load obras from localStorage', e);
@@ -104,6 +143,7 @@ export default function App() {
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showOriginalPdfModal, setShowOriginalPdfModal] = useState(false);
+  const [isHojaResumenOpen, setIsHojaResumenOpen] = useState(false);
 
   // Auto-save active report & obras to LocalStorage
   useEffect(() => {
@@ -122,30 +162,56 @@ export default function App() {
     }
   }, [obras]);
 
-  // Sync edits from active report back into the selected Pieza inside Obras
+  // Sync edits from active report back into the selected Pieza & Obra Control / Hojas Resumen
   useEffect(() => {
     if (!activePiezaId) return;
     setObras((prev) => {
       let changed = false;
-      const nextObras = prev.map((obra) => ({
-        ...obra,
-        caratulas: obra.caratulas.map((car) => ({
+      const nextObras = prev.map((obra) => {
+        let matchedCaratulaId: string | null = null;
+        let matchedUt = '';
+
+        const updatedCaratulas = obra.caratulas.map((car) => ({
           ...car,
           piezas: car.piezas.map((pieza) => {
             if (pieza.id !== activePiezaId) return pieza;
+            matchedCaratulaId = car.id;
+            matchedUt = report.ensayoNumero || pieza.ensayoNumero;
             if (pieza.reportData === report) return pieza;
             changed = true;
             return {
               ...pieza,
               identificacion: report.identificacionPieza || pieza.identificacion,
               descripcion: report.descripcionPieza || pieza.descripcion,
-              ensayoNumero: report.ensayoNumero || pieza.ensayoNumero,
+              ensayoNumero: matchedUt,
               soldadorCuno: report.soldadorCuno || pieza.soldadorCuno,
+              lote: report.lote ?? pieza.lote,
+              fechaReparacion: report.fechaReparacion ?? pieza.fechaReparacion,
               reportData: report,
             };
           }),
-        })),
-      }));
+        }));
+
+        if (!matchedCaratulaId) return obra;
+
+        const baseObra: ObraItem = {
+          ...obra,
+          caratulas: updatedCaratulas,
+        };
+
+        const shouldRegisterHoja = Boolean(report.resultadoEnsayo);
+        const syncedObra = syncObraWithReportUpdate(
+          baseObra,
+          matchedCaratulaId,
+          matchedUt,
+          report,
+          shouldRegisterHoja
+        );
+        if (syncedObra !== baseObra) {
+          changed = true;
+        }
+        return syncedObra;
+      });
       return changed ? nextObras : prev;
     });
   }, [report, activePiezaId]);
@@ -264,33 +330,57 @@ export default function App() {
       buildReportForPieza(obra, caratula, pieza, blankReport)
     );
     setObras((prev) =>
-      prev.map((o) =>
-        o.id !== obra.id
-          ? o
-          : {
-              ...o,
-              caratulas: o.caratulas.map((c) =>
-                c.id !== caratula.id
-                  ? c
-                  : {
-                      ...c,
-                      piezas: c.piezas.map((p) =>
-                        p.id === pieza.id ? { ...p, reportData: built } : p
-                      ),
-                    }
-              ),
-            }
-      )
+      prev.map((o) => {
+        if (o.id !== obra.id) return o;
+        const updatedObra: ObraItem = {
+          ...o,
+          caratulas: o.caratulas.map((c) =>
+            c.id !== caratula.id
+              ? c
+              : {
+                  ...c,
+                  piezas: c.piezas.map((p) =>
+                    p.id === pieza.id ? { ...p, reportData: built } : p
+                  ),
+                }
+          ),
+        };
+        return syncObraWithReportUpdate(
+          updatedObra,
+          caratula.id,
+          built.ensayoNumero || pieza.ensayoNumero,
+          built,
+          Boolean(built.resultadoEnsayo || targetMode === 'preview')
+        );
+      })
     );
     setSelectedObraId(obra.id);
     setSelectedCaratulaId(caratula.id);
     setActivePiezaId(pieza.id);
+    setIsHojaResumenOpen(false);
     setReport(built);
     setAppMode(targetMode);
     showToast(`Planilla abierta: ${pieza.identificacion} (Carátula ${caratula.letra})`);
   };
 
   const handlePrint = () => {
+    if (activePiezaId) {
+      setObras((prev) =>
+        prev.map((obra) => {
+          const matchingCar = obra.caratulas.find((c) =>
+            c.piezas.some((p) => p.id === activePiezaId)
+          );
+          if (!matchingCar) return obra;
+          return syncObraWithReportUpdate(
+            obra,
+            matchingCar.id,
+            report.ensayoNumero,
+            report,
+            true
+          );
+        })
+      );
+    }
     window.print();
   };
 
@@ -443,6 +533,7 @@ export default function App() {
               activePiezaId={activePiezaId}
               onOpenPieza={handleOpenPieza}
               onNotify={showToast}
+              onHojaPreviewChange={setIsHojaResumenOpen}
             />
           </div>
         )}
@@ -618,7 +709,7 @@ export default function App() {
         )}
 
         {/* ALWAYS PRESENT FOR PRINTING: Hidden in screen if not in Preview mode, active during print */}
-        {appMode !== 'preview' && (
+        {appMode !== 'preview' && !(appMode === 'obras' && isHojaResumenOpen) && (
           <div className="hidden print:block w-full">
             <div className="print-page-break w-full">
               <ReportPage1

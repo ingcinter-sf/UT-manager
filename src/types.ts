@@ -80,6 +80,8 @@ export interface ReportData {
   resultadoEnsayo: 'APROBADO' | 'RECHAZADO' | 'CONDICIONAL' | '';
   fechaEvaluacion: string;
   fechaAprobacion: string;
+  fechaReparacion?: string;
+  lote?: string;
 
   // Responsable
   responsableNombre: string;
@@ -124,7 +126,22 @@ export interface PiezaItem {
   descripcion: string;
   ensayoNumero: string;
   soldadorCuno?: string;
+  lote?: string;
+  fechaReparacion?: string;
   reportData?: ReportData;
+}
+
+export interface HojaResumenItem {
+  id: string;
+  numeroHoja: number;
+  caratulaLetra: string;
+  lote: string;
+  utDesde: number;
+  utHasta: number;
+  mesRegistro: string;
+  tipoPieza?: string;
+  cantidad?: string;
+  cantidadEvaluar?: string;
 }
 
 export interface CaratulaConfig {
@@ -136,6 +153,7 @@ export interface CaratulaConfig {
   croquisPiezaTipo: ReportData['croquisPiezaTipo'];
   croquisCustomImage?: string | null;
   numeroDetalles: 2 | 4;
+  ultimoEnsayoRegistrado?: number;
   piezas: PiezaItem[];
 }
 
@@ -146,4 +164,5 @@ export interface ObraItem {
   estado: ObraEstado;
   fechaCreacion: string;
   caratulas: CaratulaConfig[];
+  hojasResumen?: HojaResumenItem[];
 }

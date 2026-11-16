@@ -1,18 +1,28 @@
 import React, { useRef, useState } from 'react';
 import {
   CaratulaConfig,
+  HojaResumenItem,
   ObraEstado,
   ObraItem,
   PiezaItem,
   ReportData,
 } from '../types';
+import { blankReport } from '../initialData';
 import {
+  applyImportedPdfsToObras,
   downloadPiezasTemplateCsv,
+  exportObraControlCsv,
+  formatMesRegistro,
+  getNextUtForCaratula,
+  parseCinterPdfPlanilla,
+  ParsedPdfPlanillaResult,
   parseObraFromFile,
   parsePiezasFromFile,
   parsePiezasFromText,
   readCroquisFileAsDataUrl,
+  syncObraWithReportUpdate,
 } from '../utils';
+import { HojaResumenSheet } from './HojaResumenSheet';
 import {
   ArrowLeft,
   ArrowRight,
@@ -23,10 +33,13 @@ import {
   Download,
   Eye,
   FileSpreadsheet,
+  FileText,
+  FileUp,
   FolderKanban,
   ImagePlus,
   Layers,
   Plus,
+  RefreshCw,
   Search,
   Settings2,
   Trash2,
@@ -47,6 +60,7 @@ interface ObrasWorkspaceProps {
     targetMode: 'cards' | 'preview'
   ) => void;
   onNotify: (msg: string) => void;
+  onHojaPreviewChange?: (isOpen: boolean) => void;
 }
 
 const ESTADO_META: Record<
@@ -88,10 +102,21 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   activePiezaId,
   onOpenPieza,
   onNotify,
+  onHojaPreviewChange,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [estadoFilter, setEstadoFilter] = useState<'TODAS' | ObraEstado>('TODAS');
   const [showNewObraForm, setShowNewObraForm] = useState(false);
+
+  // Obra detail tab & Hoja Resumen preview state
+  const [obraDetailTab, setObraDetailTab] = useState<'caratulas' | 'control'>('caratulas');
+  const [activeHojaId, setActiveHojaId] = useState<string | null>(null);
+  const [showNewHojaForm, setShowNewHojaForm] = useState(false);
+  const [newHojaCaratula, setNewHojaCaratula] = useState('A');
+  const [newHojaLote, setNewHojaLote] = useState('');
+  const [newHojaDesde, setNewHojaDesde] = useState('1');
+  const [newHojaHasta, setNewHojaHasta] = useState('40');
+  const [newHojaMes, setNewHojaMes] = useState(formatMesRegistro());
 
   // New Obra form state
   const [newObraNombre, setNewObraNombre] = useState('');
@@ -111,19 +136,30 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   const [newPiezaDesc, setNewPiezaDesc] = useState('');
   const [newPiezaUt, setNewPiezaUt] = useState('');
   const [newPiezaSoldador, setNewPiezaSoldador] = useState('');
+  const [newPiezaLote, setNewPiezaLote] = useState('');
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [piezaSearch, setPiezaSearch] = useState('');
   const [confirmDeleteObraId, setConfirmDeleteObraId] = useState<string | null>(null);
+  const [isImportingPdfs, setIsImportingPdfs] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const obraFileInputRef = useRef<HTMLInputElement>(null);
+  const controlFileInputRef = useRef<HTMLInputElement>(null);
   const caratulaCroquisInputRef = useRef<HTMLInputElement>(null);
+  const pdfGlobalInputRef = useRef<HTMLInputElement>(null);
+  const pdfObraInputRef = useRef<HTMLInputElement>(null);
+  const pdfCaratulaInputRef = useRef<HTMLInputElement>(null);
   const [uploadTargetCaratulaId, setUploadTargetCaratulaId] = useState<string | null>(null);
 
   const selectedObra = obras.find((o) => o.id === selectedObraId) || null;
   const selectedCaratula =
     selectedObra?.caratulas.find((c) => c.id === selectedCaratulaId) || null;
+
+  const setActiveHoja = (hojaId: string | null) => {
+    setActiveHojaId(hojaId);
+    onHojaPreviewChange?.(Boolean(hojaId));
+  };
 
   const updateObra = (obraId: string, updater: (o: ObraItem) => ObraItem) => {
     onChangeObras(obras.map((o) => (o.id === obraId ? updater(o) : o)));
@@ -181,6 +217,45 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     onNotify(`Obra "${nombre}" creada con ${caratulas.length} carátula(s)`);
   };
 
+  const mergeParsedIntoExistingObra = (existing: ObraItem, parsed: ObraItem): ObraItem => {
+    const mergedCaratulas = [...existing.caratulas];
+    parsed.caratulas.forEach((pCar) => {
+      const idx = mergedCaratulas.findIndex(
+        (c) => c.letra.trim().toUpperCase() === pCar.letra.trim().toUpperCase()
+      );
+      if (idx !== -1) {
+        const cur = mergedCaratulas[idx];
+        mergedCaratulas[idx] = {
+          ...cur,
+          titulo: pCar.titulo || cur.titulo,
+          ultimoEnsayoRegistrado:
+            Math.max(cur.ultimoEnsayoRegistrado || 0, pCar.ultimoEnsayoRegistrado || 0) ||
+            undefined,
+        };
+      } else {
+        mergedCaratulas.push(pCar);
+      }
+    });
+
+    const existingHojas = existing.hojasResumen || [];
+    const parsedHojas = parsed.hojasResumen || [];
+    const mergedHojas =
+      parsedHojas.length > 0
+        ? [
+            ...parsedHojas,
+            ...existingHojas.filter(
+              (eh) => !parsedHojas.some((ph) => ph.numeroHoja === eh.numeroHoja)
+            ),
+          ].sort((a, b) => a.numeroHoja - b.numeroHoja)
+        : existingHojas;
+
+    return {
+      ...existing,
+      caratulas: mergedCaratulas,
+      hojasResumen: mergedHojas,
+    };
+  };
+
   const handleImportObraFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -189,14 +264,111 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       if (!parsedObra) {
         onNotify('No se pudieron detectar carátulas en el archivo seleccionado');
       } else {
-        onChangeObras([parsedObra, ...obras]);
+        const existing = obras.find(
+          (o) => o.nombre.trim().toUpperCase() === parsedObra.nombre.trim().toUpperCase()
+        );
+        let targetId = parsedObra.id;
+        if (existing) {
+          const merged = mergeParsedIntoExistingObra(existing, parsedObra);
+          targetId = merged.id;
+          onChangeObras(obras.map((o) => (o.id === existing.id ? merged : o)));
+        } else {
+          onChangeObras([parsedObra, ...obras]);
+        }
+        setSelectedCaratulaId(null);
+        setSelectedObraId(targetId);
+        setObraDetailTab(
+          (parsedObra.hojasResumen || []).length > 0 ? 'control' : 'caratulas'
+        );
         onNotify(
-          `Obra "${parsedObra.nombre}" importada con ${parsedObra.caratulas.length} carátula(s)`
+          `Obra "${parsedObra.nombre}" importada: ${parsedObra.caratulas.length} carátula(s) y ${(parsedObra.hojasResumen || []).length} hoja(s) resumen`
         );
       }
     } catch (err) {
       console.error('Error importando obra desde archivo', err);
       onNotify('Error al leer el archivo de obra');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleImportPdfFiles = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    scope?: { fixedObraId?: string; fixedCaratulaId?: string }
+  ) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    setIsImportingPdfs(true);
+
+    try {
+      const parsed: ParsedPdfPlanillaResult[] = [];
+      for (const f of files) {
+        try {
+          const res = await parseCinterPdfPlanilla(f, blankReport);
+          if (res) parsed.push(res);
+        } catch (fileErr) {
+          console.error(`Error procesando PDF ${f.name}`, fileErr);
+        }
+      }
+
+      if (parsed.length === 0) {
+        onNotify('No se pudieron leer datos válidos de los archivos PDF seleccionados');
+        return;
+      }
+
+      const outcome = applyImportedPdfsToObras(obras, parsed, scope);
+      onChangeObras(outcome.updatedObras);
+
+      if (!scope?.fixedObraId && outcome.targetObraId) {
+        setSelectedObraId(outcome.targetObraId);
+        setObraDetailTab('caratulas');
+        if (outcome.targetCaratulaId) {
+          setSelectedCaratulaId(outcome.targetCaratulaId);
+        } else {
+          setSelectedCaratulaId(null);
+        }
+      } else if (scope?.fixedObraId && !scope?.fixedCaratulaId && outcome.targetCaratulaId) {
+        setSelectedCaratulaId(outcome.targetCaratulaId);
+      }
+
+      const parts: string[] = [];
+      if (outcome.addedCount > 0) parts.push(`${outcome.addedCount} pieza(s) agregada(s)`);
+      if (outcome.updatedCount > 0) parts.push(`${outcome.updatedCount} actualizada(s)`);
+      if (outcome.createdObras.length > 0) {
+        parts.push(`Obra creada: ${outcome.createdObras.join(', ')}`);
+      }
+      onNotify(
+        `PDFs procesados (${parsed.length}/${files.length}): ${parts.join(' · ') || 'Sin cambios'}`
+      );
+    } catch (err) {
+      console.error('Error importando lote de PDFs', err);
+      onNotify('Error al procesar los archivos PDF');
+    } finally {
+      setIsImportingPdfs(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleImportControlIntoSelectedObra = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedObra) return;
+    try {
+      const parsed = await parseObraFromFile(file);
+      if (!parsed) {
+        onNotify('No se encontraron carátulas ni hojas resumen en el archivo');
+      } else {
+        const merged = mergeParsedIntoExistingObra(selectedObra, parsed);
+        updateObra(selectedObra.id, () => merged);
+        onNotify(
+          `Control actualizado desde ${file.name}: ${(merged.hojasResumen || []).length} hoja(s) resumen`
+        );
+      }
+    } catch (err) {
+      console.error('Error importando control de obra', err);
+      onNotify('Error al leer el archivo CSV/Excel');
     } finally {
       e.target.value = '';
     }
@@ -287,11 +459,16 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     }
   };
 
-  const getNextUtNumber = (caratula: CaratulaConfig): number => {
-    const nums = caratula.piezas
+  const getNextUtNumber = (caratula: CaratulaConfig): number =>
+    getNextUtForCaratula(caratula);
+
+  const computeMaxUtWithList = (caratula: CaratulaConfig, piezas: PiezaItem[]): number | undefined => {
+    const maxPiezaUt = piezas
       .map((p) => parseInt(p.ensayoNumero, 10))
-      .filter((n) => !isNaN(n));
-    return nums.length > 0 ? Math.max(...nums) + 1 : caratula.piezas.length + 1;
+      .filter((n) => !isNaN(n))
+      .reduce((acc, n) => Math.max(acc, n), 0);
+    const combined = Math.max(caratula.ultimoEnsayoRegistrado || 0, maxPiezaUt);
+    return combined > 0 ? combined : undefined;
   };
 
   const handleAddPiezaManual = (e: React.FormEvent) => {
@@ -307,10 +484,13 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       descripcion: newPiezaDesc.trim() || selectedCaratula.titulo,
       ensayoNumero: nextUt,
       soldadorCuno: newPiezaSoldador.trim() || undefined,
+      lote: newPiezaLote.trim() || undefined,
     };
 
+    const nextPiezas = [...selectedCaratula.piezas, newPieza];
     handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
-      piezas: [...selectedCaratula.piezas, newPieza],
+      piezas: nextPiezas,
+      ultimoEnsayoRegistrado: computeMaxUtWithList(selectedCaratula, nextPiezas),
     });
 
     setNewPiezaId('');
@@ -332,8 +512,10 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       if (imported.length === 0) {
         onNotify('No se encontraron piezas válidas en el archivo');
       } else {
+        const nextPiezas = [...selectedCaratula.piezas, ...imported];
         handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
-          piezas: [...selectedCaratula.piezas, ...imported],
+          piezas: nextPiezas,
+          ultimoEnsayoRegistrado: computeMaxUtWithList(selectedCaratula, nextPiezas),
         });
         onNotify(`Se importaron ${imported.length} pieza(s) desde ${file.name}`);
       }
@@ -356,8 +538,10 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       onNotify('Ingrese al menos una identificación de pieza');
       return;
     }
+    const nextPiezas = [...selectedCaratula.piezas, ...imported];
     handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
-      piezas: [...selectedCaratula.piezas, ...imported],
+      piezas: nextPiezas,
+      ultimoEnsayoRegistrado: computeMaxUtWithList(selectedCaratula, nextPiezas),
     });
     setPasteText('');
     setShowPasteModal(false);
@@ -370,6 +554,92 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       piezas: selectedCaratula.piezas.filter((p) => p.id !== piezaId),
     });
     onNotify('Pieza eliminada de la lista');
+  };
+
+  const handleUpdateHojaResumen = (
+    obraId: string,
+    hojaId: string,
+    patch: Partial<HojaResumenItem>
+  ) => {
+    updateObra(obraId, (o) => ({
+      ...o,
+      hojasResumen: (o.hojasResumen || []).map((h) =>
+        h.id === hojaId ? { ...h, ...patch } : h
+      ),
+    }));
+  };
+
+  const handleCreateHojaManual = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedObra) return;
+    const hojas = selectedObra.hojasResumen || [];
+    const maxNum = hojas.reduce((m, h) => Math.max(m, h.numeroHoja), 0);
+    const letra = (newHojaCaratula || selectedObra.caratulas[0]?.letra || 'A')
+      .trim()
+      .toUpperCase();
+    const matchingCar = selectedObra.caratulas.find((c) => c.letra === letra);
+    const desde = parseInt(newHojaDesde, 10) || 1;
+    const hasta = Math.max(desde, parseInt(newHojaHasta, 10) || desde);
+
+    const created: HojaResumenItem = {
+      id: `hoja-${Date.now()}`,
+      numeroHoja: maxNum + 1,
+      caratulaLetra: letra,
+      lote: newHojaLote.trim(),
+      utDesde: desde,
+      utHasta: hasta,
+      mesRegistro: newHojaMes.trim() || formatMesRegistro(),
+      tipoPieza: matchingCar?.titulo || '',
+    };
+
+    updateObra(selectedObra.id, (o) => ({
+      ...o,
+      hojasResumen: [...(o.hojasResumen || []), created],
+    }));
+    setShowNewHojaForm(false);
+    setNewHojaLote('');
+    onNotify(`Hoja Resumen Nº ${created.numeroHoja} agregada`);
+  };
+
+  const handleDeleteHojaResumen = (obraId: string, hojaId: string) => {
+    updateObra(obraId, (o) => ({
+      ...o,
+      hojasResumen: (o.hojasResumen || []).filter((h) => h.id !== hojaId),
+    }));
+    if (activeHojaId === hojaId) {
+      setActiveHoja(null);
+    }
+    onNotify('Hoja Resumen eliminada');
+  };
+
+  const handleSyncObraFromReports = (obra: ObraItem) => {
+    let nextObra = obra;
+    obra.caratulas.forEach((car) => {
+      car.piezas.forEach((pieza) => {
+        if (pieza.reportData || pieza.ensayoNumero) {
+          const fakeReport: ReportData = pieza.reportData || ({
+            ensayoNumero: pieza.ensayoNumero,
+            lote: pieza.lote,
+            fechaEvaluacion: '',
+            fechaAprobacion: '',
+          } as ReportData);
+          const shouldRegister = Boolean(
+            pieza.reportData?.resultadoEnsayo ||
+              pieza.reportData?.fechaEvaluacion ||
+              pieza.reportData?.identificacionPieza
+          );
+          nextObra = syncObraWithReportUpdate(
+            nextObra,
+            car.id,
+            pieza.ensayoNumero,
+            fakeReport,
+            shouldRegister
+          );
+        }
+      });
+    });
+    updateObra(obra.id, () => nextObra);
+    onNotify(`Control de registros sincronizado para ${obra.nombre}`);
   };
 
   // ============================================================================
@@ -456,11 +726,35 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 Configurar Lista de Piezas a Ensayar
               </h3>
               <p className="text-xs text-slate-500">
-                Agregue piezas manualmente o importe una lista desde Excel (.xlsx/.xls), CSV o TXT.
+                Agregue piezas manualmente, importe una lista (Excel/CSV) o suba planillas PDF de CINTER.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isImportingPdfs}
+                onClick={() => pdfCaratulaInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                title="Importar una o varias planillas PDF (reconoce pieza, espesores, longitud y croquis de pág. 2)"
+              >
+                <FileUp className="w-3.5 h-3.5" />
+                <span>{isImportingPdfs ? 'Leyendo PDFs...' : 'Importar PDFs'}</span>
+              </button>
+              <input
+                ref={pdfCaratulaInputRef}
+                type="file"
+                accept=".pdf,application/pdf"
+                multiple
+                className="hidden"
+                onChange={(e) =>
+                  handleImportPdfFiles(e, {
+                    fixedObraId: selectedObra.id,
+                    fixedCaratulaId: selectedCaratula.id,
+                  })
+                }
+              />
+
               <button
                 type="button"
                 onClick={() =>
@@ -552,7 +846,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 required
               />
             </div>
-            <div className="sm:col-span-4">
+            <div className="sm:col-span-3">
               <label className="block font-semibold text-slate-700 mb-1">Descripción</label>
               <input
                 type="text"
@@ -562,14 +856,24 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
               />
             </div>
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-1">
               <label className="block font-semibold text-slate-700 mb-1">UT Nº</label>
               <input
                 type="text"
                 value={newPiezaUt}
                 onChange={(e) => setNewPiezaUt(e.target.value)}
                 placeholder={String(getNextUtNumber(selectedCaratula))}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                className="w-full border border-slate-300 rounded-lg px-2 py-2 font-mono font-bold text-center text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block font-semibold text-slate-700 mb-1">Nº Lote</label>
+              <input
+                type="text"
+                value={newPiezaLote}
+                onChange={(e) => setNewPiezaLote(e.target.value)}
+                placeholder="Opcional"
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
               />
             </div>
             <div className="sm:col-span-2">
@@ -714,9 +1018,67 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   }
 
   // ============================================================================
-  // NIVEL 2: DENTRO DE LA OBRA — CONFIGURACIÓN DE CARÁTULAS
+  // NIVEL 2: DENTRO DE LA OBRA — CARÁTULAS Y CONTROL / HOJAS RESUMEN
   // ============================================================================
   if (selectedObra) {
+    const hojasList = [...(selectedObra.hojasResumen || [])].sort(
+      (a, b) => a.numeroHoja - b.numeroHoja
+    );
+    const activeHoja = activeHojaId
+      ? hojasList.find((h) => h.id === activeHojaId) || null
+      : null;
+
+    if (activeHoja) {
+      const matchingCar = selectedObra.caratulas.find(
+        (c) => c.letra.trim().toUpperCase() === activeHoja.caratulaLetra.trim().toUpperCase()
+      );
+      return (
+        <div className="w-full pb-12 print:pb-0">
+          <HojaResumenSheet
+            obra={selectedObra}
+            caratula={matchingCar}
+            hoja={activeHoja}
+            onUpdateHoja={(patch) =>
+              handleUpdateHojaResumen(selectedObra.id, activeHoja.id, patch)
+            }
+            onUpdateCaratula={
+              matchingCar
+                ? (patch) => handleUpdateCaratula(selectedObra.id, matchingCar.id, patch)
+                : undefined
+            }
+            onUpdatePieza={
+              matchingCar
+                ? (piezaId, fechaRep) => {
+                    handleUpdateCaratula(selectedObra.id, matchingCar.id, {
+                      piezas: matchingCar.piezas.map((p) =>
+                        p.id !== piezaId
+                          ? p
+                          : {
+                              ...p,
+                              fechaReparacion: fechaRep,
+                              reportData: p.reportData
+                                ? { ...p.reportData, fechaReparacion: fechaRep }
+                                : undefined,
+                            }
+                      ),
+                    });
+                  }
+                : undefined
+            }
+            onOpenPieza={
+              matchingCar
+                ? (pieza) => {
+                    setActiveHoja(null);
+                    onOpenPieza(selectedObra, matchingCar, pieza, 'cards');
+                  }
+                : undefined
+            }
+            onClose={() => setActiveHoja(null)}
+          />
+        </div>
+      );
+    }
+
     const totalPiezas = selectedObra.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
 
     return (
@@ -730,305 +1092,747 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         />
 
         {/* Obra Header & Breadcrumb */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs text-slate-500">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveHoja(null);
+                    setSelectedObraId(null);
+                  }}
+                  className="hover:text-slate-900 hover:underline font-medium"
+                >
+                  Obras
+                </button>
+                <span>/</span>
+                <span className="font-semibold text-blue-700">{selectedObra.nombre}</span>
+              </div>
+              <div className="flex flex-wrap items-baseline gap-3">
+                <h2 className="text-xl font-bold text-slate-900">Obra: {selectedObra.nombre}</h2>
+                <span className="text-xs text-slate-500 tabular-nums">
+                  {selectedObra.caratulas.length} carátulas · {totalPiezas} piezas cargadas ·{' '}
+                  {hojasList.length} hojas resumen
+                </span>
+              </div>
+              {selectedObra.cliente && (
+                <p className="text-xs text-slate-500">Cliente / Ref.: {selectedObra.cliente}</p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Estado Selector */}
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg text-xs">
+                {(['PLANIFICACION', 'EN_PROCESO', 'FINALIZADA'] as ObraEstado[]).map((est) => (
+                  <button
+                    key={est}
+                    type="button"
+                    onClick={() => updateObra(selectedObra.id, (o) => ({ ...o, estado: est }))}
+                    className={`px-3 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
+                      selectedObra.estado === est
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {ESTADO_META[est].label}
+                  </button>
+                ))}
+              </div>
+
               <button
                 type="button"
-                onClick={() => setSelectedObraId(null)}
-                className="hover:text-slate-900 hover:underline font-medium"
+                onClick={() => {
+                  setActiveHoja(null);
+                  setSelectedObraId(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap shrink-0"
               >
-                Obras
+                <ArrowLeft className="w-4 h-4" />
+                <span>Volver a Obras</span>
               </button>
-              <span>/</span>
-              <span className="font-semibold text-blue-700">{selectedObra.nombre}</span>
             </div>
-            <div className="flex flex-wrap items-baseline gap-3">
-              <h2 className="text-xl font-bold text-slate-900">Obra: {selectedObra.nombre}</h2>
-              <span className="text-xs text-slate-500 tabular-nums">
-                {selectedObra.caratulas.length} carátulas · {totalPiezas} piezas cargadas
-              </span>
-            </div>
-            {selectedObra.cliente && (
-              <p className="text-xs text-slate-500">Cliente / Ref.: {selectedObra.cliente}</p>
-            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Estado Selector */}
+          {/* Sub-navigation Tabs inside Obra */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg text-xs">
-              {(['PLANIFICACION', 'EN_PROCESO', 'FINALIZADA'] as ObraEstado[]).map((est) => (
-                <button
-                  key={est}
-                  type="button"
-                  onClick={() => updateObra(selectedObra.id, (o) => ({ ...o, estado: est }))}
-                  className={`px-3 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
-                    selectedObra.estado === est
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {ESTADO_META[est].label}
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={() => setObraDetailTab('caratulas')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
+                  obraDetailTab === 'caratulas'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5 text-blue-600" />
+                <span>Carátulas y Piezas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setObraDetailTab('control')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
+                  obraDetailTab === 'control'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Control y Hojas Resumen ({hojasList.length})</span>
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowNewCaratulaForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Agregar Carátula</span>
-            </button>
+            {obraDetailTab === 'caratulas' ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isImportingPdfs}
+                  onClick={() => pdfObraInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-800 text-xs font-semibold whitespace-nowrap shrink-0"
+                  title="Importar múltiples planillas PDF reconociendo carátula, pieza, espesores y croquis"
+                >
+                  <FileUp className="w-4 h-4 text-blue-600" />
+                  <span>{isImportingPdfs ? 'Procesando PDFs...' : 'Importar PDFs'}</span>
+                </button>
+                <input
+                  ref={pdfObraInputRef}
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  multiple
+                  className="hidden"
+                  onChange={(e) =>
+                    handleImportPdfFiles(e, { fixedObraId: selectedObra.id })
+                  }
+                />
 
-            <button
-              type="button"
-              onClick={() => setSelectedObraId(null)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Volver a Obras</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setShowNewCaratulaForm((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Agregar Carátula</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => controlFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap shrink-0"
+                  title="Cargar Carátulas, Último Ensayo y Hojas Resumen desde CSV o Excel"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Importar CSV/Excel</span>
+                </button>
+                <input
+                  ref={controlFileInputRef}
+                  type="file"
+                  accept=".csv,.xlsx,.xls,.txt,.tsv"
+                  className="hidden"
+                  onChange={handleImportControlIntoSelectedObra}
+                />
+                <button
+                  type="button"
+                  onClick={() => handleSyncObraFromReports(selectedObra)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap shrink-0"
+                  title="Actualizar último ensayo y hojas resumen desde los informes cargados"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Sincronizar desde Informes</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportObraControlCsv(selectedObra)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Exportar Control CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const defaultCar = selectedObra.caratulas[0];
+                    const nextNum = defaultCar ? getNextUtNumber(defaultCar) : 1;
+                    setNewHojaCaratula(defaultCar?.letra || 'A');
+                    setNewHojaDesde(String(nextNum));
+                    setNewHojaHasta(String(nextNum + 39));
+                    setShowNewHojaForm((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Nueva Hoja Resumen</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Add Carátula Form */}
-        {showNewCaratulaForm && (
-          <form
-            onSubmit={handleCreateCaratula}
-            className="bg-white border border-blue-200 rounded-xl p-5 space-y-4 text-xs"
-          >
-            <h3 className="text-sm font-bold text-slate-900">Nueva Carátula en {selectedObra.nombre}</h3>
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-              <div className="md:col-span-2">
-                <label className="block font-semibold text-slate-700 mb-1">Letra</label>
-                <input
-                  type="text"
-                  value={newCarLetra}
-                  onChange={(e) => setNewCarLetra(e.target.value)}
-                  placeholder={String.fromCharCode(65 + selectedObra.caratulas.length)}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-slate-900"
-                />
+        {/* TAB 2: CONTROL DE REGISTROS Y HOJAS RESUMEN */}
+        {obraDetailTab === 'control' && (
+          <div className="space-y-5">
+            {showNewHojaForm && (
+              <form
+                onSubmit={handleCreateHojaManual}
+                className="bg-white border border-blue-200 rounded-xl p-5 space-y-4 text-xs"
+              >
+                <h3 className="text-sm font-bold text-slate-900">
+                  Agregar Hoja Resumen Manual en {selectedObra.nombre}
+                </h3>
+                <div className="grid grid-cols-2 md:grid-cols-10 gap-3">
+                  <div className="md:col-span-2">
+                    <label className="block font-semibold text-slate-700 mb-1">Carátula</label>
+                    <select
+                      value={newHojaCaratula}
+                      onChange={(e) => setNewHojaCaratula(e.target.value)}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-900 bg-white"
+                    >
+                      {selectedObra.caratulas.map((c) => (
+                        <option key={c.id} value={c.letra}>
+                          {c.letra} - {c.titulo}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block font-semibold text-slate-700 mb-1">Lote</label>
+                    <input
+                      type="text"
+                      value={newHojaLote}
+                      onChange={(e) => setNewHojaLote(e.target.value)}
+                      placeholder="Ej. 12"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-900"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block font-semibold text-slate-700 mb-1">UT Desde</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={newHojaDesde}
+                      onChange={(e) => setNewHojaDesde(e.target.value)}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono font-bold text-slate-900"
+                      required
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block font-semibold text-slate-700 mb-1">UT Hasta</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={newHojaHasta}
+                      onChange={(e) => setNewHojaHasta(e.target.value)}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono font-bold text-slate-900"
+                      required
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block font-semibold text-slate-700 mb-1">Mes Registro</label>
+                    <input
+                      type="text"
+                      value={newHojaMes}
+                      onChange={(e) => setNewHojaMes(e.target.value)}
+                      placeholder="nov-26"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-900"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewHojaForm(false)}
+                    className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                  >
+                    Guardar Hoja Resumen
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Left Table: Caratula / Descripcion / Ultimo Ensayo Registrado */}
+              <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="bg-slate-50 border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                      Carátulas y Último Ensayo
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Los nuevos ensayos continúan correlativos a este número
+                    </p>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-sky-50/70 border-b border-slate-200 text-slate-700 font-bold">
+                        <th className="py-2 px-3 w-16 text-center">CARATULA</th>
+                        <th className="py-2 px-3">DESCRIPCION</th>
+                        <th className="py-2 px-3 w-28 text-center">ULTIMO ENSAYO</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {selectedObra.caratulas.map((car) => (
+                        <tr key={car.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3 text-center">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPiezaSearch('');
+                                setSelectedCaratulaId(car.id);
+                              }}
+                              className="w-7 h-7 rounded bg-slate-900 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center justify-center"
+                              title={`Ir a Lista de Piezas de Carátula ${car.letra}`}
+                            >
+                              {car.letra}
+                            </button>
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-800 font-medium">
+                            <div>{car.titulo}</div>
+                            <div className="text-[10.5px] text-slate-500 mt-0.5">
+                              {car.piezas.length} piezas · Próximo UT Nº {getNextUtNumber(car)}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-center">
+                            <input
+                              type="number"
+                              min={0}
+                              value={car.ultimoEnsayoRegistrado ?? ''}
+                              onChange={(e) => {
+                                const val = e.target.value.trim();
+                                const parsed = val ? parseInt(val, 10) : undefined;
+                                handleUpdateCaratula(selectedObra.id, car.id, {
+                                  ultimoEnsayoRegistrado:
+                                    parsed !== undefined && !isNaN(parsed) && parsed > 0
+                                      ? parsed
+                                      : undefined,
+                                });
+                              }}
+                              placeholder="-"
+                              className="w-16 text-center border border-slate-300 rounded px-2 py-1 font-mono font-bold text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-              <div className="md:col-span-6">
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Descripción / Alcance
-                </label>
-                <input
-                  type="text"
-                  value={newCarTitulo}
-                  onChange={(e) => setNewCarTitulo(e.target.value)}
-                  placeholder="Ej. Cordones con soldadura P.C."
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-900"
-                  required
-                />
-              </div>
-              <div className="md:col-span-4 flex items-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setNewCarPC((v) => !v)}
-                  className={`flex-1 py-2 px-2.5 rounded-lg border font-semibold ${
-                    newCarPC
-                      ? 'bg-blue-50 border-blue-600 text-blue-800'
-                      : 'bg-white border-slate-300 text-slate-600'
-                  }`}
-                >
-                  Cordones P.C.
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNewCarEmpalme((v) => !v)}
-                  className={`flex-1 py-2 px-2.5 rounded-lg border font-semibold ${
-                    newCarEmpalme
-                      ? 'bg-blue-50 border-blue-600 text-blue-800'
-                      : 'bg-white border-slate-300 text-slate-600'
-                  }`}
-                >
-                  Empalme a tope
-                </button>
+
+              {/* Right Table: Nº de Hoja / Caratula / Lote / Desde / Hasta / Mes de Registro */}
+              <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="bg-slate-50 border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                      Hojas Resumen de Piezas Ensayadas
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Se completan automáticamente al generar informes o pueden abrirse para imprimir
+                    </p>
+                  </div>
+                </div>
+
+                {hojasList.length === 0 ? (
+                  <div className="p-8 text-center space-y-2 text-xs">
+                    <p className="font-semibold text-slate-700">
+                      Aún no hay Hojas Resumen registradas en esta obra.
+                    </p>
+                    <p className="text-slate-500">
+                      Se crearán automáticamente al emitir un informe, o puede agregar una manualmente arriba.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-sky-50/70 border-b border-slate-200 text-slate-700 font-bold">
+                          <th className="py-2 px-2.5 text-center">Nº HOJA</th>
+                          <th className="py-2 px-2 text-center">CAR.</th>
+                          <th className="py-2 px-2 text-center">LOTE</th>
+                          <th className="py-2 px-2 text-center">DESDE</th>
+                          <th className="py-2 px-2 text-center">HASTA</th>
+                          <th className="py-2 px-2 text-center">MES REG.</th>
+                          <th className="py-2 px-2.5 text-right">ACCIONES</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {hojasList.map((hoja) => {
+                          const matchCar = selectedObra.caratulas.find(
+                            (c) =>
+                              c.letra.trim().toUpperCase() ===
+                              hoja.caratulaLetra.trim().toUpperCase()
+                          );
+                          const piezasCount = (matchCar?.piezas || []).filter((p) => {
+                            const n = parseInt(p.ensayoNumero, 10);
+                            return !isNaN(n) && n >= hoja.utDesde && n <= hoja.utHasta;
+                          }).length;
+
+                          return (
+                            <tr key={hoja.id} className="hover:bg-slate-50">
+                              <td className="py-2 px-2.5 text-center font-mono font-bold text-slate-900">
+                                {hoja.numeroHoja}
+                              </td>
+                              <td className="py-2 px-2 text-center">
+                                <input
+                                  type="text"
+                                  value={hoja.caratulaLetra}
+                                  onChange={(e) =>
+                                    handleUpdateHojaResumen(selectedObra.id, hoja.id, {
+                                      caratulaLetra: e.target.value.toUpperCase(),
+                                    })
+                                  }
+                                  className="w-10 text-center border border-slate-200 rounded py-1 font-bold uppercase text-slate-900"
+                                />
+                              </td>
+                              <td className="py-2 px-2 text-center">
+                                <input
+                                  type="text"
+                                  value={hoja.lote}
+                                  onChange={(e) =>
+                                    handleUpdateHojaResumen(selectedObra.id, hoja.id, {
+                                      lote: e.target.value,
+                                    })
+                                  }
+                                  placeholder="-"
+                                  className="w-14 text-center border border-slate-200 rounded py-1 text-slate-800"
+                                />
+                              </td>
+                              <td className="py-2 px-2 text-center">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={hoja.utDesde}
+                                  onChange={(e) => {
+                                    const val = parseInt(e.target.value, 10);
+                                    if (!isNaN(val)) {
+                                      handleUpdateHojaResumen(selectedObra.id, hoja.id, {
+                                        utDesde: val,
+                                      });
+                                    }
+                                  }}
+                                  className="w-14 text-center border border-slate-200 rounded py-1 font-mono font-semibold text-slate-800"
+                                />
+                              </td>
+                              <td className="py-2 px-2 text-center">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={hoja.utHasta}
+                                  onChange={(e) => {
+                                    const val = parseInt(e.target.value, 10);
+                                    if (!isNaN(val)) {
+                                      handleUpdateHojaResumen(selectedObra.id, hoja.id, {
+                                        utHasta: val,
+                                      });
+                                    }
+                                  }}
+                                  className="w-14 text-center border border-slate-200 rounded py-1 font-mono font-semibold text-slate-800"
+                                />
+                              </td>
+                              <td className="py-2 px-2 text-center">
+                                <input
+                                  type="text"
+                                  value={hoja.mesRegistro}
+                                  onChange={(e) =>
+                                    handleUpdateHojaResumen(selectedObra.id, hoja.id, {
+                                      mesRegistro: e.target.value,
+                                    })
+                                  }
+                                  placeholder="nov-26"
+                                  className="w-16 text-center border border-slate-200 rounded py-1 text-slate-700"
+                                />
+                              </td>
+                              <td className="py-2 px-2.5 text-right">
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveHoja(hoja.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-blue-700 text-white font-semibold whitespace-nowrap"
+                                    title={`Abrir Hoja Resumen Nº ${hoja.numeroHoja} (${piezasCount} piezas)`}
+                                  >
+                                    <Eye className="w-3.5 h-3.5 text-emerald-400" />
+                                    <span>Hoja Resumen</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteHojaResumen(selectedObra.id, hoja.id)}
+                                    title="Eliminar Hoja Resumen"
+                                    className="p-1.5 text-slate-400 hover:text-red-600 rounded hover:bg-red-50"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowNewCaratulaForm(false)}
-                className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
-              >
-                Guardar Carátula
-              </button>
-            </div>
-          </form>
+          </div>
         )}
 
-        {/* Carátulas List */}
-        {selectedObra.caratulas.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
-            <p className="text-sm font-semibold text-slate-700">
-              Esta obra aún no tiene carátulas configuradas.
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowNewCaratulaForm(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Crear Primera Carátula</span>
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {selectedObra.caratulas.map((car) => {
-              const aprobadas = car.piezas.filter(
-                (p) => p.reportData?.resultadoEnsayo === 'APROBADO'
-              ).length;
-
-              return (
-                <div
-                  key={car.id}
-                  className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between space-y-4"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3 flex-1 min-w-0">
-                        <span className="w-9 h-9 rounded-lg bg-slate-900 text-white font-bold text-sm flex items-center justify-center shrink-0">
-                          {car.letra}
-                        </span>
-                        <div className="flex-1 min-w-0">
-                          <label className="block text-[11px] font-medium text-slate-500">
-                            Configuración Carátula {car.letra}
-                          </label>
-                          <input
-                            type="text"
-                            value={car.titulo}
-                            onChange={(e) =>
-                              handleUpdateCaratula(selectedObra.id, car.id, {
-                                titulo: e.target.value,
-                              })
-                            }
-                            placeholder="Descripción de carátula..."
-                            className="w-full font-bold text-sm text-slate-900 border-b border-transparent hover:border-slate-300 focus:border-blue-600 focus:outline-none py-0.5 bg-transparent"
-                          />
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteCaratula(selectedObra.id, car.id)}
-                        title="Eliminar carátula"
-                        className="p-1.5 text-slate-400 hover:text-red-600 rounded hover:bg-red-50"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    {/* Carátula Preset Parameters */}
-                    <div className="grid grid-cols-2 gap-2.5 text-xs pt-2 border-t border-slate-100">
-                      <label className="flex items-center justify-between border border-slate-200 rounded-lg px-2.5 py-2 cursor-pointer hover:bg-slate-50">
-                        <span className="font-medium text-slate-700">Cordones con P.C.</span>
-                        <input
-                          type="checkbox"
-                          checked={car.cordonesSoldaduraPC}
-                          onChange={(e) =>
-                            handleUpdateCaratula(selectedObra.id, car.id, {
-                              cordonesSoldaduraPC: e.target.checked,
-                            })
-                          }
-                          className="accent-blue-600"
-                        />
-                      </label>
-
-                      <label className="flex items-center justify-between border border-slate-200 rounded-lg px-2.5 py-2 cursor-pointer hover:bg-slate-50">
-                        <span className="font-medium text-slate-700">Empalme a tope</span>
-                        <input
-                          type="checkbox"
-                          checked={car.empalmeATope}
-                          onChange={(e) =>
-                            handleUpdateCaratula(selectedObra.id, car.id, {
-                              empalmeATope: e.target.checked,
-                            })
-                          }
-                          className="accent-blue-600"
-                        />
-                      </label>
-
-                      <div className="col-span-2">
-                        <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                          Croquis predeterminado
-                        </label>
-                        <select
-                          value={car.croquisPiezaTipo}
-                          onChange={(e) =>
-                            handleUpdateCaratula(selectedObra.id, car.id, {
-                              croquisPiezaTipo: e.target.value as ReportData['croquisPiezaTipo'],
-                            })
-                          }
-                          className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-white"
-                        >
-                          <option value="columna_laminada">Columna Laminada</option>
-                          <option value="columna_els">Columna ELS</option>
-                          <option value="viga_i">Viga Armada I / Doble T</option>
-                          <option value="chapa_tope">Unión de Chapa a Tope</option>
-                          <option value="custom">Plano Personalizado</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUploadTargetCaratulaId(car.id);
-                          caratulaCroquisInputRef.current?.click();
-                        }}
-                        className="inline-flex items-center gap-1.5 text-slate-600 hover:text-blue-700 font-medium"
-                      >
-                        <ImagePlus className="w-3.5 h-3.5" />
-                        <span>
-                          {car.croquisCustomImage
-                            ? 'Cambiar plano PDF/imagen base'
-                            : 'Asignar plano PDF/imagen base'}
-                        </span>
-                      </button>
-
-                      {car.croquisCustomImage && (
-                        <span className="text-[11px] text-emerald-700 font-medium">
-                          Plano cargado
-                        </span>
-                      )}
-                    </div>
+        {/* TAB 1: CARÁTULAS Y PIEZAS */}
+        {obraDetailTab === 'caratulas' && (
+          <>
+            {/* Add Carátula Form */}
+            {showNewCaratulaForm && (
+              <form
+                onSubmit={handleCreateCaratula}
+                className="bg-white border border-blue-200 rounded-xl p-5 space-y-4 text-xs"
+              >
+                <h3 className="text-sm font-bold text-slate-900">
+                  Nueva Carátula en {selectedObra.nombre}
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                  <div className="md:col-span-2">
+                    <label className="block font-semibold text-slate-700 mb-1">Letra</label>
+                    <input
+                      type="text"
+                      value={newCarLetra}
+                      onChange={(e) => setNewCarLetra(e.target.value)}
+                      placeholder={String.fromCharCode(65 + selectedObra.caratulas.length)}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold uppercase text-slate-900"
+                    />
                   </div>
-
-                  {/* Footer action */}
-                  <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                    <div className="text-xs text-slate-600 tabular-nums">
-                      <span className="font-bold text-slate-900">{car.piezas.length}</span> piezas
-                      <span className="mx-1.5">·</span>
-                      <span className="font-semibold text-emerald-700">{aprobadas}</span> aprobadas
-                    </div>
-
+                  <div className="md:col-span-6">
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Descripción / Alcance
+                    </label>
+                    <input
+                      type="text"
+                      value={newCarTitulo}
+                      onChange={(e) => setNewCarTitulo(e.target.value)}
+                      placeholder="Ej. Cordones con soldadura P.C."
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-900"
+                      required
+                    />
+                  </div>
+                  <div className="md:col-span-4 flex items-end gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        setPiezaSearch('');
-                        setSelectedCaratulaId(car.id);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                      onClick={() => setNewCarPC((v) => !v)}
+                      className={`flex-1 py-2 px-2.5 rounded-lg border font-semibold ${
+                        newCarPC
+                          ? 'bg-blue-50 border-blue-600 text-blue-800'
+                          : 'bg-white border-slate-300 text-slate-600'
+                      }`}
                     >
-                      <span>Lista de Piezas</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      Cordones P.C.
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewCarEmpalme((v) => !v)}
+                      className={`flex-1 py-2 px-2.5 rounded-lg border font-semibold ${
+                        newCarEmpalme
+                          ? 'bg-blue-50 border-blue-600 text-blue-800'
+                          : 'bg-white border-slate-300 text-slate-600'
+                      }`}
+                    >
+                      Empalme a tope
                     </button>
                   </div>
                 </div>
-              );
-            })}
-          </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewCaratulaForm(false)}
+                    className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                  >
+                    Guardar Carátula
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Carátulas List */}
+            {selectedObra.caratulas.length === 0 ? (
+              <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
+                <p className="text-sm font-semibold text-slate-700">
+                  Esta obra aún no tiene carátulas configuradas.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowNewCaratulaForm(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Crear Primera Carátula</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {selectedObra.caratulas.map((car) => {
+                  const aprobadas = car.piezas.filter(
+                    (p) => p.reportData?.resultadoEnsayo === 'APROBADO'
+                  ).length;
+                  const nextUt = getNextUtNumber(car);
+                  const ultimoReg = nextUt - 1;
+
+                  return (
+                    <div
+                      key={car.id}
+                      className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between space-y-4"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 flex-1 min-w-0">
+                            <span className="w-9 h-9 rounded-lg bg-slate-900 text-white font-bold text-sm flex items-center justify-center shrink-0">
+                              {car.letra}
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              <label className="block text-[11px] font-medium text-slate-500">
+                                Configuración Carátula {car.letra}
+                              </label>
+                              <input
+                                type="text"
+                                value={car.titulo}
+                                onChange={(e) =>
+                                  handleUpdateCaratula(selectedObra.id, car.id, {
+                                    titulo: e.target.value,
+                                  })
+                                }
+                                placeholder="Descripción de carátula..."
+                                className="w-full font-bold text-sm text-slate-900 border-b border-transparent hover:border-slate-300 focus:border-blue-600 focus:outline-none py-0.5 bg-transparent"
+                              />
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCaratula(selectedObra.id, car.id)}
+                            title="Eliminar carátula"
+                            className="p-1.5 text-slate-400 hover:text-red-600 rounded hover:bg-red-50"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        {/* Carátula Preset Parameters */}
+                        <div className="grid grid-cols-2 gap-2.5 text-xs pt-2 border-t border-slate-100">
+                          <label className="flex items-center justify-between border border-slate-200 rounded-lg px-2.5 py-2 cursor-pointer hover:bg-slate-50">
+                            <span className="font-medium text-slate-700">Cordones con P.C.</span>
+                            <input
+                              type="checkbox"
+                              checked={car.cordonesSoldaduraPC}
+                              onChange={(e) =>
+                                handleUpdateCaratula(selectedObra.id, car.id, {
+                                  cordonesSoldaduraPC: e.target.checked,
+                                })
+                              }
+                              className="accent-blue-600"
+                            />
+                          </label>
+
+                          <label className="flex items-center justify-between border border-slate-200 rounded-lg px-2.5 py-2 cursor-pointer hover:bg-slate-50">
+                            <span className="font-medium text-slate-700">Empalme a tope</span>
+                            <input
+                              type="checkbox"
+                              checked={car.empalmeATope}
+                              onChange={(e) =>
+                                handleUpdateCaratula(selectedObra.id, car.id, {
+                                  empalmeATope: e.target.checked,
+                                })
+                              }
+                              className="accent-blue-600"
+                            />
+                          </label>
+
+                          <div className="col-span-2">
+                            <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                              Croquis predeterminado
+                            </label>
+                            <select
+                              value={car.croquisPiezaTipo}
+                              onChange={(e) =>
+                                handleUpdateCaratula(selectedObra.id, car.id, {
+                                  croquisPiezaTipo: e.target.value as ReportData['croquisPiezaTipo'],
+                                })
+                              }
+                              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-white"
+                            >
+                              <option value="columna_laminada">Columna Laminada</option>
+                              <option value="columna_els">Columna ELS</option>
+                              <option value="viga_i">Viga Armada I / Doble T</option>
+                              <option value="chapa_tope">Unión de Chapa a Tope</option>
+                              <option value="custom">Plano Personalizado</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setUploadTargetCaratulaId(car.id);
+                              caratulaCroquisInputRef.current?.click();
+                            }}
+                            className="inline-flex items-center gap-1.5 text-slate-600 hover:text-blue-700 font-medium"
+                          >
+                            <ImagePlus className="w-3.5 h-3.5" />
+                            <span>
+                              {car.croquisCustomImage
+                                ? 'Cambiar plano PDF/imagen base'
+                                : 'Asignar plano PDF/imagen base'}
+                            </span>
+                          </button>
+
+                          {car.croquisCustomImage && (
+                            <span className="text-[11px] text-emerald-700 font-medium">
+                              Plano cargado
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Footer action */}
+                      <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                        <div className="text-xs text-slate-600 tabular-nums">
+                          <span className="font-bold text-slate-900">{car.piezas.length}</span> piezas
+                          <span className="mx-1.5">·</span>
+                          <span className="font-semibold text-emerald-700">{aprobadas}</span> aprobadas
+                          <span className="mx-1.5">·</span>
+                          <span title="Último ensayo registrado">
+                            Último UT:{' '}
+                            <strong className="font-mono text-slate-900">{ultimoReg}</strong>
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPiezaSearch('');
+                            setSelectedCaratulaId(car.id);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                        >
+                          <span>Lista de Piezas</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </div>
     );
@@ -1062,6 +1866,25 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isImportingPdfs}
+            onClick={() => pdfGlobalInputRef.current?.click()}
+            className="inline-flex items-center gap-2 border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-60 text-blue-900 px-3.5 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0"
+            title="Subir una o varias planillas PDF (RFA-09-52-01/07) para armar Obra, Carátula, Lista de Piezas y Croquis automáticamente"
+          >
+            <FileUp className="w-4 h-4 text-blue-600" />
+            <span>{isImportingPdfs ? 'Leyendo PDFs...' : 'Importar Planillas PDF'}</span>
+          </button>
+          <input
+            ref={pdfGlobalInputRef}
+            type="file"
+            accept=".pdf,application/pdf"
+            multiple
+            className="hidden"
+            onChange={(e) => handleImportPdfFiles(e)}
+          />
+
           <button
             type="button"
             onClick={() => obraFileInputRef.current?.click()}
@@ -1295,6 +2118,12 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                         {totalPiezas} / {aprobadas}
                       </span>
                     </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500 font-medium">Hojas Resumen:</span>
+                      <span className="font-mono font-semibold text-slate-700 tabular-nums">
+                        {(obra.hojasResumen || []).length}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Estado Selector inside Card */}
@@ -1344,6 +2173,8 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    setActiveHoja(null);
+                    setObraDetailTab('caratulas');
                     setSelectedCaratulaId(null);
                     setSelectedObraId(obra.id);
                   }}
