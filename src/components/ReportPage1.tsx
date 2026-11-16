@@ -748,8 +748,23 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
                 type="text"
                 value={data.fechaEvaluacion}
                 onChange={(e) => onChange({ fechaEvaluacion: e.target.value })}
-                className="w-24 text-left font-bold text-blue-900 focus:bg-yellow-50 focus:outline-none text-[11px]"
+                className="w-20 text-left font-bold text-blue-900 focus:bg-yellow-50 focus:outline-none text-[11px]"
               />
+              <button
+                type="button"
+                onClick={() => {
+                  const todayStr = new Date().toLocaleDateString('es-AR', {
+                    year: '2-digit',
+                    month: '2-digit',
+                    day: '2-digit',
+                  });
+                  onChange({ fechaEvaluacion: todayStr });
+                }}
+                className="no-print px-1.5 py-0.5 rounded border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-[9px]"
+                title="Completar con la fecha de hoy"
+              >
+                HOY
+              </button>
             </div>
             <div className="flex items-center gap-2">
               <span className="font-bold underline underline-offset-2 text-[11.5px]">
@@ -759,8 +774,23 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
                 type="text"
                 value={data.fechaAprobacion}
                 onChange={(e) => onChange({ fechaAprobacion: e.target.value })}
-                className="w-24 text-left font-bold text-blue-900 focus:bg-yellow-50 focus:outline-none text-[11px]"
+                className="w-20 text-left font-bold text-blue-900 focus:bg-yellow-50 focus:outline-none text-[11px]"
               />
+              <button
+                type="button"
+                onClick={() => {
+                  const todayStr = new Date().toLocaleDateString('es-AR', {
+                    year: '2-digit',
+                    month: '2-digit',
+                    day: '2-digit',
+                  });
+                  onChange({ fechaAprobacion: todayStr });
+                }}
+                className="no-print px-1.5 py-0.5 rounded border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-[9px]"
+                title="Completar con la fecha de hoy"
+              >
+                HOY
+              </button>
             </div>
           </div>
 

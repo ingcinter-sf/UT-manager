@@ -100,7 +100,8 @@ export interface ReportData {
   };
   croquisAnnotations: DrawingAnnotation[];
   palpadorNormalEvaluacion: 'aceptable' | 'no_aceptable' | '';
-  numeroDetalles: 2 | 4;
+  numeroDetalles: 1 | 2 | 3 | 4;
+  detallesActivos?: Array<'A' | 'B' | 'C' | 'D'>;
   detalleAEspesor: string;
   detalleAStatus: DetailStatus;
   detalleALongSold?: string;
@@ -152,7 +153,7 @@ export interface CaratulaConfig {
   empalmeATope: boolean;
   croquisPiezaTipo: ReportData['croquisPiezaTipo'];
   croquisCustomImage?: string | null;
-  numeroDetalles: 2 | 4;
+  numeroDetalles: 1 | 2 | 3 | 4;
   ultimoEnsayoRegistrado?: number;
   piezas: PiezaItem[];
 }

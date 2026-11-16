@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { DetailStatus, ReportData } from '../types';
 import { CircularOkStamp, CircularRepararStamp, CircularRepOkStamp } from './InspectorStamp';
-import { readCroquisFileAsDataUrl } from '../utils';
+import { getActiveDetailLetters, readCroquisFileAsDataUrl } from '../utils';
 import { Upload, RotateCcw, Trash2, Move, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 
 interface CroquisCanvasProps {
@@ -386,7 +386,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
         ref={canvasRef}
         onClick={handleCanvasClick}
         onPointerDown={handleMovePointerDown}
-        className={`relative w-full flex-1 min-h-[545px] print:min-h-[540px] bg-white select-none overflow-hidden flex items-center justify-center group ${
+        className={`relative w-full h-[545px] print:h-[540px] bg-white select-none overflow-hidden flex items-center justify-center group ${
           selectedTool !== 'none'
             ? 'cursor-crosshair ring-2 ring-blue-400'
             : !isPrintMode
@@ -409,7 +409,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
               src={data.croquisCustomImage}
               alt="Croquis personalizado"
               draggable={false}
-              className="w-full h-full object-contain pointer-events-none select-none"
+              className="max-w-full max-h-full w-auto h-auto object-contain pointer-events-none select-none"
             />
         ) : data.croquisPiezaTipo === 'columna_laminada' ? (
           /* Columna Laminada CAD Schematic - Faithful Replica of PC_C41000 Page 2 */
@@ -635,44 +635,37 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
         ))}
       </div>
 
-      {/* Bottom Detail Stamp Boxes (A, B, C, D) matching PC_C41000 Page 2 */}
+      {/* Bottom Detail Stamp Boxes (A, B, C, D) matching active zones */}
       <div className="flex items-start justify-center gap-10 mt-2 mb-1 w-full px-4">
-        <DetailBox
-          label="A"
-          espesor={data.detalleAEspesor}
-          status={data.detalleAStatus}
-          onEspesorChange={(val) => onChange({ detalleAEspesor: val })}
-          onStatusChange={(st) => onChange({ detalleAStatus: st })}
-          isPrintMode={isPrintMode}
-        />
-        <DetailBox
-          label="B"
-          espesor={data.detalleBEspesor}
-          status={data.detalleBStatus}
-          onEspesorChange={(val) => onChange({ detalleBEspesor: val })}
-          onStatusChange={(st) => onChange({ detalleBStatus: st })}
-          isPrintMode={isPrintMode}
-        />
-        {data.numeroDetalles === 4 && (
-          <>
+        {getActiveDetailLetters(data).map((letter) => {
+          const espField =
+            letter === 'A'
+              ? 'detalleAEspesor'
+              : letter === 'B'
+              ? 'detalleBEspesor'
+              : letter === 'C'
+              ? 'detalleCEspesor'
+              : 'detalleDEspesor';
+          const statusField =
+            letter === 'A'
+              ? 'detalleAStatus'
+              : letter === 'B'
+              ? 'detalleBStatus'
+              : letter === 'C'
+              ? 'detalleCStatus'
+              : 'detalleDStatus';
+          return (
             <DetailBox
-              label="C"
-              espesor={data.detalleCEspesor}
-              status={data.detalleCStatus}
-              onEspesorChange={(val) => onChange({ detalleCEspesor: val })}
-              onStatusChange={(st) => onChange({ detalleCStatus: st })}
+              key={letter}
+              label={letter}
+              espesor={data[espField]}
+              status={data[statusField]}
+              onEspesorChange={(val) => onChange({ [espField]: val })}
+              onStatusChange={(st) => onChange({ [statusField]: st })}
               isPrintMode={isPrintMode}
             />
-            <DetailBox
-              label="D"
-              espesor={data.detalleDEspesor}
-              status={data.detalleDStatus}
-              onEspesorChange={(val) => onChange({ detalleDEspesor: val })}
-              onStatusChange={(st) => onChange({ detalleDStatus: st })}
-              isPrintMode={isPrintMode}
-            />
-          </>
-        )}
+          );
+        })}
       </div>
     </div>
   );

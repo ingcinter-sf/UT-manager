@@ -57,7 +57,7 @@ export const modeloActualizadoReport: ReportData = {
   tablaRegistro: generateEmptyRows(16),
   tablaReparaciones: generateEmptyReparacionRows(16),
 
-  indicacionesNoRelevantes: '',
+  indicacionesNoRelevantes: 'SI',
   observacionesTextoAdicional: '',
   showOkStampTabla1: false,
 
@@ -75,7 +75,7 @@ export const modeloActualizadoReport: ReportData = {
   croquisCustomImage: null,
   croquisTransform: { x: 0, y: 0, scale: 1 },
   croquisAnnotations: [],
-  palpadorNormalEvaluacion: '',
+  palpadorNormalEvaluacion: 'aceptable',
   numeroDetalles: 4,
   detalleAEspesor: '22.2',
   detalleAStatus: 'VACIO',

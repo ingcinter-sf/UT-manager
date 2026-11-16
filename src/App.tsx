@@ -75,7 +75,15 @@ export default function App() {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        return ensureCorrelativeFallas(JSON.parse(saved));
+        const parsed = ensureCorrelativeFallas(JSON.parse(saved));
+        if (!parsed.resultadoEnsayo && !parsed.fechaEvaluacion) {
+          return {
+            ...parsed,
+            palpadorNormalEvaluacion: parsed.palpadorNormalEvaluacion || 'aceptable',
+            indicacionesNoRelevantes: parsed.indicacionesNoRelevantes || 'SI',
+          };
+        }
+        return parsed;
       }
     } catch (e) {
       console.warn('Could not load from localStorage', e);
@@ -101,14 +109,38 @@ export default function App() {
               const seedCar = seed.caratulas.find(
                 (sc) => sc.letra.trim().toUpperCase() === car.letra.trim().toUpperCase()
               );
+              const patchedPiezas = car.piezas.map((p) => {
+                if (
+                  p.reportData &&
+                  !p.reportData.resultadoEnsayo &&
+                  !p.reportData.fechaEvaluacion &&
+                  (!p.reportData.palpadorNormalEvaluacion || !p.reportData.indicacionesNoRelevantes)
+                ) {
+                  return {
+                    ...p,
+                    reportData: {
+                      ...p.reportData,
+                      palpadorNormalEvaluacion:
+                        p.reportData.palpadorNormalEvaluacion || 'aceptable',
+                      indicacionesNoRelevantes:
+                        p.reportData.indicacionesNoRelevantes || 'SI',
+                    },
+                  };
+                }
+                return p;
+              });
               if (
                 seedCar &&
                 car.ultimoEnsayoRegistrado === undefined &&
                 seedCar.ultimoEnsayoRegistrado !== undefined
               ) {
-                return { ...car, ultimoEnsayoRegistrado: seedCar.ultimoEnsayoRegistrado };
+                return {
+                  ...car,
+                  piezas: patchedPiezas,
+                  ultimoEnsayoRegistrado: seedCar.ultimoEnsayoRegistrado,
+                };
               }
-              return car;
+              return { ...car, piezas: patchedPiezas };
             });
             return {
               ...obra,
@@ -248,7 +280,8 @@ export default function App() {
         'detalleBStatus' in updated ||
         'detalleCStatus' in updated ||
         'detalleDStatus' in updated ||
-        'numeroDetalles' in updated;
+        'numeroDetalles' in updated ||
+        'detallesActivos' in updated;
 
       if (detailChanged && !('espesoresEvaluados' in updated)) {
         const aggregated = computeEspesoresEvaluadosFromDetalles(next);
@@ -299,7 +332,8 @@ export default function App() {
         'detalleBStatus' in updated ||
         'detalleCStatus' in updated ||
         'detalleDStatus' in updated ||
-        'numeroDetalles' in updated
+        'numeroDetalles' in updated ||
+        'detallesActivos' in updated
       ) {
         if (next.tablaRegistro.some(hasEnsayoRowData)) {
           next = syncSectorsFromTablaRegistro(next);
