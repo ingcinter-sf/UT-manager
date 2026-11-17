@@ -169,6 +169,7 @@ export interface ObraItem {
   id: string;
   nombre: string;
   cliente?: string;
+  clienteLogo?: string | null;
   estado: ObraEstado;
   fechaCreacion: string;
   caratulas: CaratulaConfig[];

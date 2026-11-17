@@ -14,6 +14,7 @@ import {
   hasEnsayoRowData,
   isCoreDetailLetter,
   normalizeCorrelativeFallas,
+  SOLDADORES_CALIFICADOS,
 } from '../utils';
 import {
   Building2,
@@ -173,12 +174,14 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const [minVisibleRows, setMinVisibleRows] = useState(0);
+  const [manualSoldador, setManualSoldador] = useState(false);
   const [isHeaderExpanded, setIsHeaderExpanded] = useState(
     () => !(data.obra.trim() && data.identificacionPieza.trim())
   );
 
   useEffect(() => {
     setMinVisibleRows(0);
+    setManualSoldador(false);
   }, [data.identificacionPieza, data.ensayoNumero]);
 
   const missingChecklist: Array<{ id: string; label: string; expandHeader?: boolean }> = [];
@@ -909,14 +912,59 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
 
           <div className="p-5 space-y-4 flex-1 text-xs">
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Soldador (cuño)</label>
-              <input
-                type="text"
-                value={data.soldadorCuno}
-                onChange={(e) => onChange({ soldadorCuno: e.target.value })}
-                placeholder="Ej. SANDOVAL (23)"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 uppercase focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
+              <div className="flex items-center justify-between mb-1">
+                <label className="block font-semibold text-slate-700">Soldador (cuño)</label>
+                {manualSoldador ? (
+                  <button
+                    type="button"
+                    onClick={() => setManualSoldador(false)}
+                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 hover:underline"
+                  >
+                    Volver al desplegable
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setManualSoldador(true)}
+                    className="text-[11px] font-medium text-slate-500 hover:text-blue-600 hover:underline"
+                  >
+                    Ingresar manual
+                  </button>
+                )}
+              </div>
+              {manualSoldador ? (
+                <input
+                  type="text"
+                  value={data.soldadorCuno}
+                  onChange={(e) => onChange({ soldadorCuno: e.target.value })}
+                  placeholder="Ej. SANDOVAL (23)"
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              ) : (
+                <select
+                  value={data.soldadorCuno}
+                  onChange={(e) => {
+                    if (e.target.value === '__OTRO__') {
+                      setManualSoldador(true);
+                      return;
+                    }
+                    onChange({ soldadorCuno: e.target.value });
+                  }}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                >
+                  <option value="">-- Seleccionar soldador calificado --</option>
+                  {data.soldadorCuno &&
+                    !SOLDADORES_CALIFICADOS.some((s) => s.label === data.soldadorCuno) && (
+                      <option value={data.soldadorCuno}>{data.soldadorCuno}</option>
+                    )}
+                  {SOLDADORES_CALIFICADOS.map((s) => (
+                    <option key={s.cuno} value={s.label}>
+                      {s.nombre} (Cuño {s.cuno})
+                    </option>
+                  ))}
+                  <option value="__OTRO__">+ Otro soldador (ingreso manual)...</option>
+                </select>
+              )}
             </div>
 
             <div>

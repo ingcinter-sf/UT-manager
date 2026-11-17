@@ -20,9 +20,11 @@ import {
   parseObraFromFile,
   parsePiezasFromFile,
   parsePiezasFromText,
+  readClientLogoFileAsDataUrl,
   readCroquisFileAsDataUrl,
   reconcileCaratulaHojasResumen,
   sortPiezasForCaratula,
+  SOLDADORES_CALIFICADOS,
   syncCaratulaAfterPiezaControl,
   syncObraWithReportUpdate,
 } from '../utils';
@@ -48,6 +50,7 @@ import {
   Search,
   Settings2,
   Trash2,
+  X,
 } from 'lucide-react';
 
 interface ObrasWorkspaceProps {
@@ -143,6 +146,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   const [newPiezaDesc, setNewPiezaDesc] = useState('');
   const [newPiezaUt, setNewPiezaUt] = useState('');
   const [newPiezaSoldador, setNewPiezaSoldador] = useState('');
+  const [manualNewSoldador, setManualNewSoldador] = useState(false);
   const [newPiezaLote, setNewPiezaLote] = useState('');
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [pasteText, setPasteText] = useState('');
@@ -161,7 +165,10 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   const pdfGlobalInputRef = useRef<HTMLInputElement>(null);
   const pdfObraInputRef = useRef<HTMLInputElement>(null);
   const pdfCaratulaInputRef = useRef<HTMLInputElement>(null);
+  const obraLogoInputRef = useRef<HTMLInputElement>(null);
   const [uploadTargetCaratulaId, setUploadTargetCaratulaId] = useState<string | null>(null);
+  const [uploadLogoTargetObraId, setUploadLogoTargetObraId] = useState<string | null>(null);
+  const [dragOverObraId, setDragOverObraId] = useState<string | null>(null);
 
   const selectedObra = obras.find((o) => o.id === selectedObraId) || null;
   const selectedCaratula =
@@ -490,6 +497,29 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     }
   };
 
+  const handleAssignObraLogo = async (obraId: string, file: File) => {
+    try {
+      const logoDataUrl = await readClientLogoFileAsDataUrl(file);
+      updateObra(obraId, (o) => ({ ...o, clienteLogo: logoDataUrl }));
+      onNotify('Logo del cliente actualizado');
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo cargar el archivo como logo (use PNG, JPG, WebP o SVG)'
+      );
+    }
+  };
+
+  const handleObraLogoInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetId = uploadLogoTargetObraId;
+    e.target.value = '';
+    setUploadLogoTargetObraId(null);
+    if (!file || !targetId) return;
+    await handleAssignObraLogo(targetId, file);
+  };
+
   const getNextUtNumber = (caratula: CaratulaConfig): number =>
     getNextUtForCaratula(caratula, selectedObra || undefined);
 
@@ -529,6 +559,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     setNewPiezaDesc('');
     setNewPiezaUt('');
     setNewPiezaSoldador('');
+    setManualNewSoldador(false);
     onNotify(
       explicitUt
         ? `Pieza "${ident}" agregada (UT Nº ${explicitUt})`
@@ -1057,14 +1088,51 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="block font-semibold text-slate-700 mb-1">Soldador (cuño)</label>
-              <input
-                type="text"
-                value={newPiezaSoldador}
-                onChange={(e) => setNewPiezaSoldador(e.target.value)}
-                placeholder="Opcional"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
+              <div className="flex items-center justify-between mb-1">
+                <label className="block font-semibold text-slate-700">Soldador (cuño)</label>
+                {manualNewSoldador && (
+                  <button
+                    type="button"
+                    onClick={() => setManualNewSoldador(false)}
+                    className="text-[10px] font-semibold text-blue-600 hover:underline"
+                  >
+                    Lista
+                  </button>
+                )}
+              </div>
+              {manualNewSoldador ? (
+                <input
+                  type="text"
+                  value={newPiezaSoldador}
+                  onChange={(e) => setNewPiezaSoldador(e.target.value)}
+                  placeholder="Opcional"
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              ) : (
+                <select
+                  value={newPiezaSoldador}
+                  onChange={(e) => {
+                    if (e.target.value === '__OTRO__') {
+                      setManualNewSoldador(true);
+                      return;
+                    }
+                    setNewPiezaSoldador(e.target.value);
+                  }}
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-slate-800 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                >
+                  <option value="">Opcional (seleccionar)</option>
+                  {newPiezaSoldador &&
+                    !SOLDADORES_CALIFICADOS.some((s) => s.label === newPiezaSoldador) && (
+                      <option value={newPiezaSoldador}>{newPiezaSoldador}</option>
+                    )}
+                  {SOLDADORES_CALIFICADOS.map((s) => (
+                    <option key={s.cuno} value={s.label}>
+                      {s.nombre} (Cuño {s.cuno})
+                    </option>
+                  ))}
+                  <option value="__OTRO__">+ Otro (manual)...</option>
+                </select>
+              )}
             </div>
             <div className="sm:col-span-1">
               <button
@@ -1462,16 +1530,31 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 <span>/</span>
                 <span className="font-semibold text-blue-700">{selectedObra.nombre}</span>
               </div>
-              <div className="flex flex-wrap items-baseline gap-3">
-                <h2 className="text-xl font-bold text-slate-900">Obra: {selectedObra.nombre}</h2>
-                <span className="text-xs text-slate-500 tabular-nums">
-                  {selectedObra.caratulas.length} carátulas · {totalPiezas} piezas cargadas ·{' '}
-                  {hojasList.length} hojas resumen
-                </span>
+              <div className="flex flex-wrap items-center gap-3">
+                {selectedObra.clienteLogo && (
+                  <div className="h-10 max-w-[120px] px-2 py-1 rounded-lg border border-slate-200 bg-white flex items-center justify-center shrink-0">
+                    <img
+                      src={selectedObra.clienteLogo}
+                      alt={`Logo ${selectedObra.cliente || selectedObra.nombre}`}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
+                )}
+                <div>
+                  <div className="flex flex-wrap items-baseline gap-3">
+                    <h2 className="text-xl font-bold text-slate-900">
+                      Obra: {selectedObra.nombre}
+                    </h2>
+                    <span className="text-xs text-slate-500 tabular-nums">
+                      {selectedObra.caratulas.length} carátulas · {totalPiezas} piezas cargadas ·{' '}
+                      {hojasList.length} hojas resumen
+                    </span>
+                  </div>
+                  {selectedObra.cliente && (
+                    <p className="text-xs text-slate-500">Cliente / Ref.: {selectedObra.cliente}</p>
+                  )}
+                </div>
               </div>
-              {selectedObra.cliente && (
-                <p className="text-xs text-slate-500">Cliente / Ref.: {selectedObra.cliente}</p>
-              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -2428,6 +2511,14 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         </div>
       </div>
 
+      <input
+        ref={obraLogoInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleObraLogoInputChange}
+      />
+
       {/* Obras Cards Grid */}
       {filteredObras.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">
@@ -2465,52 +2556,142 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
             );
             const avancePct =
               totalPiezas > 0 ? Math.round((evaluadas / totalPiezas) * 100) : 0;
+            const isDragOver = dragOverObraId === obra.id;
 
             return (
               <div
                 key={obra.id}
-                className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between space-y-4 hover:border-slate-300 transition-colors"
+                onDragEnter={(e) => {
+                  if (e.dataTransfer?.types?.includes('Files')) {
+                    e.preventDefault();
+                    setDragOverObraId(obra.id);
+                  }
+                }}
+                onDragOver={(e) => {
+                  if (e.dataTransfer?.types?.includes('Files')) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'copy';
+                    if (dragOverObraId !== obra.id) {
+                      setDragOverObraId(obra.id);
+                    }
+                  }
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setDragOverObraId((prev) => (prev === obra.id ? null : prev));
+                  }
+                }}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragOverObraId(null);
+                  const file = e.dataTransfer?.files?.[0];
+                  if (file) {
+                    await handleAssignObraLogo(obra.id, file);
+                  }
+                }}
+                className={`relative rounded-xl p-5 flex flex-col justify-between space-y-4 transition-all ${
+                  isDragOver
+                    ? 'bg-blue-50/40 border-2 border-dashed border-blue-500 ring-2 ring-blue-200'
+                    : 'bg-white border border-slate-200 hover:border-slate-300'
+                }`}
               >
+                {isDragOver && (
+                  <div className="pointer-events-none absolute inset-0 z-10 rounded-xl bg-blue-600/10 backdrop-blur-[1px] flex items-center justify-center p-4">
+                    <div className="bg-white border border-blue-300 shadow-md rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs font-bold text-blue-700">
+                      <ImagePlus className="w-4 h-4 text-blue-600" />
+                      <span>Soltá aquí el logo del cliente</span>
+                    </div>
+                  </div>
+                )}
+
                 <div className="space-y-3">
                   {/* Card Top */}
                   <div className="flex items-start justify-between gap-2">
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <div className="text-[11px] font-medium text-slate-500">Obra</div>
-                      <h3 className="text-lg font-bold text-slate-900 tracking-tight">
+                      <h3 className="text-lg font-bold text-slate-900 tracking-tight truncate">
                         {obra.nombre}
                       </h3>
                       {obra.cliente && (
-                        <p className="text-xs text-slate-500">{obra.cliente}</p>
+                        <p className="text-xs text-slate-500 truncate">{obra.cliente}</p>
                       )}
                     </div>
 
-                    {confirmDeleteObraId === obra.id ? (
-                      <div className="flex items-center gap-1 text-[11px]">
+                    <div className="flex items-start gap-1.5 shrink-0">
+                      {obra.clienteLogo ? (
+                        <div className="relative group/logo h-11 max-w-[116px] min-w-[48px] px-2 py-1 rounded-lg border border-slate-200 bg-white flex items-center justify-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setUploadLogoTargetObraId(obra.id);
+                              obraLogoInputRef.current?.click();
+                            }}
+                            title="Cambiar logo del cliente (o arrastrá una imagen sobre la tarjeta)"
+                            className="h-full w-full flex items-center justify-center cursor-pointer"
+                          >
+                            <img
+                              src={obra.clienteLogo}
+                              alt={`Logo ${obra.cliente || obra.nombre}`}
+                              className="max-h-9 max-w-[100px] object-contain"
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              updateObra(obra.id, (o) => ({ ...o, clienteLogo: null }));
+                              onNotify('Logo del cliente quitado');
+                            }}
+                            title="Quitar logo"
+                            className="opacity-0 group-hover/logo:opacity-100 focus:opacity-100 transition-opacity absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-slate-700 hover:bg-red-600 text-white flex items-center justify-center shadow-xs"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => handleDeleteObra(obra.id)}
-                          className="px-2 py-1 rounded bg-red-600 text-white font-semibold"
+                          onClick={() => {
+                            setUploadLogoTargetObraId(obra.id);
+                            obraLogoInputRef.current?.click();
+                          }}
+                          title="Arrastrá el logo del cliente sobre esta tarjeta o hacé clic para seleccionarlo"
+                          className="h-9 px-2 rounded-lg border border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50/50 text-slate-400 hover:text-blue-600 transition-colors inline-flex items-center gap-1 text-[10.5px] font-medium"
                         >
-                          Confirmar
+                          <ImagePlus className="w-3.5 h-3.5" />
+                          <span>Logo</span>
                         </button>
+                      )}
+
+                      {confirmDeleteObraId === obra.id ? (
+                        <div className="flex items-center gap-1 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteObra(obra.id)}
+                            className="px-2 py-1 rounded bg-red-600 text-white font-semibold"
+                          >
+                            Confirmar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteObraId(null)}
+                            className="px-2 py-1 rounded border border-slate-300 text-slate-600"
+                          >
+                            No
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteObraId(null)}
-                          className="px-2 py-1 rounded border border-slate-300 text-slate-600"
+                          onClick={() => setConfirmDeleteObraId(obra.id)}
+                          title="Eliminar obra"
+                          className="p-1.5 text-slate-400 hover:text-red-600 rounded hover:bg-red-50"
                         >
-                          No
+                          <Trash2 className="w-4 h-4" />
                         </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteObraId(obra.id)}
-                        title="Eliminar obra"
-                        className="p-1.5 text-slate-400 hover:text-red-600 rounded hover:bg-red-50"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+                      )}
+                    </div>
                   </div>
 
                   {/* Carátulas & Stats */}

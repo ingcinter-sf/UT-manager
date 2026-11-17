@@ -30,6 +30,60 @@ export const canvasToCompactDataUrl = (canvas: HTMLCanvasElement): string => {
   return canvas.toDataURL('image/png');
 };
 
+export const readClientLogoFileAsDataUrl = async (file: File): Promise<string> => {
+  const isImageMime = file.type.startsWith('image/');
+  const isImageExt = /\.(png|jpe?g|webp|svg|gif|bmp)$/i.test(file.name);
+  if (!isImageMime && !isImageExt) {
+    throw new Error('El archivo debe ser una imagen (PNG, JPG, WebP o SVG)');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (event) => resolve((event.target?.result as string) || '');
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen del logo'));
+    reader.readAsDataURL(file);
+  });
+
+  if (!rawDataUrl) {
+    throw new Error('Imagen vacía');
+  }
+
+  // Keep SVG as-is (vector & compact)
+  if (file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg')) {
+    return rawDataUrl;
+  }
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('No se pudo decodificar la imagen'));
+      el.src = rawDataUrl;
+    });
+
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) return rawDataUrl;
+
+    const maxDim = 280;
+    const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+    const targetW = Math.max(1, Math.round(srcW * scale));
+    const targetH = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return rawDataUrl;
+
+    ctx.clearRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    return canvasToCompactDataUrl(canvas);
+  } catch {
+    return rawDataUrl;
+  }
+};
+
 export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
   const isPdf =
     file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
@@ -455,6 +509,42 @@ export const ESPESOR_RANGO_OPTIONS: ThicknessRangeOption[] = [
   { thickness: '31.8', inches: '1-1/4"', label: '31.8 mm (1-1/4")', range: '0 - 250', altRange: '0 - 275' },
   { thickness: '34.9', inches: '1-3/8"', label: '34.9 mm (1-3/8")', range: '0 - 275', altRange: '0 - 300' },
   { thickness: '38.1', inches: '1-1/2"', label: '38.1 mm (1-1/2")', range: '0 - 300' },
+];
+
+export interface SoldadorOption {
+  nombre: string;
+  cuno: string;
+  label: string;
+}
+
+export const SOLDADORES_CALIFICADOS: SoldadorOption[] = [
+  { nombre: 'Arce Daniel', cuno: '10', label: 'Arce Daniel (10)' },
+  { nombre: 'Echevarria Dardo', cuno: '12', label: 'Echevarria Dardo (12)' },
+  { nombre: 'Jazmín Cristian', cuno: '13', label: 'Jazmín Cristian (13)' },
+  { nombre: 'Sierra Ariel', cuno: '16', label: 'Sierra Ariel (16)' },
+  { nombre: 'Sosa Gustavo', cuno: '24', label: 'Sosa Gustavo (24)' },
+  { nombre: 'Vaes Manuel', cuno: '25', label: 'Vaes Manuel (25)' },
+  { nombre: 'Messina Alberto', cuno: '27', label: 'Messina Alberto (27)' },
+  { nombre: 'Zuvinikar Martín', cuno: '30', label: 'Zuvinikar Martín (30)' },
+  { nombre: 'Limberti Javier', cuno: '39', label: 'Limberti Javier (39)' },
+  { nombre: 'Salazar Alfredo', cuno: '41', label: 'Salazar Alfredo (41)' },
+  { nombre: 'Uliambre Darío', cuno: '60', label: 'Uliambre Darío (60)' },
+  { nombre: 'Valli Javier', cuno: '62', label: 'Valli Javier (62)' },
+  { nombre: 'Pautasso Guillermo', cuno: '65', label: 'Pautasso Guillermo (65)' },
+  { nombre: 'Vaez Maximiliano', cuno: '66', label: 'Vaez Maximiliano (66)' },
+  { nombre: 'Santamaria Jorge', cuno: '67', label: 'Santamaria Jorge (67)' },
+  { nombre: 'Sañudo Walter', cuno: '93', label: 'Sañudo Walter (93)' },
+  { nombre: 'Franco Diego', cuno: '118', label: 'Franco Diego (118)' },
+  { nombre: 'Messina Hernán', cuno: '126', label: 'Messina Hernán (126)' },
+  { nombre: 'Vallejos Luis', cuno: '128', label: 'Vallejos Luis (128)' },
+  { nombre: 'Vaez Dario', cuno: '131', label: 'Vaez Dario (131)' },
+  { nombre: 'Esquivel Santos', cuno: '134', label: 'Esquivel Santos (134)' },
+  { nombre: 'Tomba Luis', cuno: '135', label: 'Tomba Luis (135)' },
+  { nombre: 'Castelari Juan', cuno: '139', label: 'Castelari Juan (139)' },
+  { nombre: 'Chávez Guillermo', cuno: '148', label: 'Chávez Guillermo (148)' },
+  { nombre: 'Musuruana José', cuno: '149', label: 'Musuruana José (149)' },
+  { nombre: 'Ardiles Mauro', cuno: '153', label: 'Ardiles Mauro (153)' },
+  { nombre: 'Ceballos Maximiliano', cuno: '160', label: 'Ceballos Maximiliano (160)' },
 ];
 
 export const formatSingleRange = (raw: string): string => {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ReportData, EnsayoRow, ReparacionRow } from '../types';
 import { CinterLogo } from './CinterLogo';
 import { InspectorStamp, CircularOkStamp } from './InspectorStamp';
@@ -7,6 +7,7 @@ import {
   ESPESOR_RANGO_OPTIONS,
   formatRangoAplicado,
   normalizeCorrelativeFallas,
+  SOLDADORES_CALIFICADOS,
 } from '../utils';
 
 interface ReportPageProps {
@@ -20,7 +21,9 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
   data,
   onChange,
   onEditSignature,
+  isPrintMode,
 }) => {
+  const [manualSoldador, setManualSoldador] = useState(false);
   const handleTablaRegistroChange = (index: number, field: keyof EnsayoRow, value: string) => {
     const updated = data.tablaRegistro.map((row, idx) =>
       idx === index ? { ...row, [field]: value } : row
@@ -321,12 +324,50 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
         <div className="px-3 py-1.5 space-y-1 text-[11px]">
           <div className="flex items-center">
             <span className="font-bold underline underline-offset-2 mr-2">Soldador (cuño):</span>
-            <input
-              type="text"
-              value={data.soldadorCuno}
-              onChange={(e) => onChange({ soldadorCuno: e.target.value })}
-              className="flex-1 font-bold text-blue-900 px-1 focus:bg-yellow-50 focus:outline-none"
-            />
+            {isPrintMode ? (
+              <span className="flex-1 font-bold text-blue-900 px-1">{data.soldadorCuno}</span>
+            ) : manualSoldador ? (
+              <div className="flex-1 flex items-center gap-1">
+                <input
+                  type="text"
+                  value={data.soldadorCuno}
+                  onChange={(e) => onChange({ soldadorCuno: e.target.value })}
+                  placeholder="Nombre (Cuño)"
+                  className="flex-1 font-bold text-blue-900 px-1 focus:bg-yellow-50 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setManualSoldador(false)}
+                  className="no-print text-[9.5px] font-semibold text-blue-700 hover:underline px-1"
+                >
+                  Lista
+                </button>
+              </div>
+            ) : (
+              <select
+                value={data.soldadorCuno}
+                onChange={(e) => {
+                  if (e.target.value === '__OTRO__') {
+                    setManualSoldador(true);
+                    return;
+                  }
+                  onChange({ soldadorCuno: e.target.value });
+                }}
+                className="flex-1 font-bold text-blue-900 px-1 bg-transparent focus:bg-yellow-50 focus:outline-none cursor-pointer print:appearance-none"
+              >
+                <option value=""></option>
+                {data.soldadorCuno &&
+                  !SOLDADORES_CALIFICADOS.some((s) => s.label === data.soldadorCuno) && (
+                    <option value={data.soldadorCuno}>{data.soldadorCuno}</option>
+                  )}
+                {SOLDADORES_CALIFICADOS.map((s) => (
+                  <option key={s.cuno} value={s.label}>
+                    {s.label}
+                  </option>
+                ))}
+                <option value="__OTRO__">+ Otro (ingresar manual)...</option>
+              </select>
+            )}
           </div>
           <div className="flex items-center">
             <span className="font-bold underline underline-offset-2 mr-2">
