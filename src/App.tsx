@@ -50,8 +50,6 @@ import {
   Printer,
   ArrowLeft,
   ArrowRight,
-  Eye,
-  Columns,
 } from 'lucide-react';
 
 const ensureCorrelativeFallas = (data: ReportData): ReportData => {
@@ -205,7 +203,6 @@ export default function App() {
   const [activePiezaId, setActivePiezaId] = useState<string | null>(null);
 
   const [appMode, setAppMode] = useState<MainAppMode>('obras');
-  const [lastReportSubMode, setLastReportSubMode] = useState<'cards' | 'preview' | 'split'>('cards');
   const [activeView, setActiveView] = useState<'both' | 'page1' | 'page2'>('both');
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -223,9 +220,6 @@ export default function App() {
 
   const handleSetAppMode = (mode: MainAppMode) => {
     setAppMode(mode);
-    if (mode !== 'obras') {
-      setLastReportSubMode(mode);
-    }
   };
 
   // Hydrate persisted obras & report from IndexedDB (supports large PDFs & croquis images beyond localStorage 5MB quota)
@@ -788,18 +782,12 @@ export default function App() {
       })()
     : null;
 
-  const activePiezaLabel = activePiezaCtx
-    ? activePiezaCtx.ctxPieza.identificacion
-    : report.identificacionPieza || undefined;
-
   return (
     <div className="min-h-screen bg-slate-200/90 print:bg-white print:min-h-0 flex flex-col font-sans selection:bg-blue-200">
       {/* Top Main Navigation Bar */}
       <Toolbar
         appMode={appMode}
         setAppMode={handleSetAppMode}
-        lastReportSubMode={lastReportSubMode}
-        activePiezaLabel={activePiezaLabel}
         onPrint={handlePrint}
         onExportFullBackup={handleExportFullBackup}
         onImportFullBackup={handleImportFullBackup}
@@ -908,46 +896,6 @@ export default function App() {
                     <CheckCircle className="w-3 h-3" />
                     <span>Guardado automático</span>
                   </span>
-                </div>
-
-                {/* Right: Sub-mode switcher (Tarjetas | Vista Previa | Dividida) */}
-                <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => handleSetAppMode('cards')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold transition-all ${
-                      appMode === 'cards'
-                        ? 'bg-white text-blue-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <LayoutGrid className="w-3 h-3" />
-                    <span>Tarjetas</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSetAppMode('preview')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold transition-all ${
-                      appMode === 'preview'
-                        ? 'bg-white text-blue-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Eye className="w-3 h-3" />
-                    <span>Vista A4</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSetAppMode('split')}
-                    className={`hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold transition-all ${
-                      appMode === 'split'
-                        ? 'bg-white text-blue-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Columns className="w-3 h-3" />
-                    <span>Dividida</span>
-                  </button>
                 </div>
               </div>
 

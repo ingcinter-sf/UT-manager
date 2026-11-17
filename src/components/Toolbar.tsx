@@ -9,7 +9,9 @@ import {
   MoreVertical,
   HardDriveDownload,
   HardDriveUpload,
-  ClipboardEdit,
+  LayoutGrid,
+  Eye,
+  Columns,
 } from 'lucide-react';
 import { ReportData } from '../types';
 import { readCroquisFileAsDataUrl } from '../utils';
@@ -19,8 +21,6 @@ export type MainAppMode = 'obras' | 'cards' | 'preview' | 'split';
 interface ToolbarProps {
   appMode: MainAppMode;
   setAppMode: (mode: MainAppMode) => void;
-  lastReportSubMode: 'cards' | 'preview' | 'split';
-  activePiezaLabel?: string;
   onPrint: () => void;
   onExportFullBackup: () => void;
   onImportFullBackup: (fileContent: string) => void;
@@ -33,8 +33,6 @@ interface ToolbarProps {
 export const Toolbar: React.FC<ToolbarProps> = ({
   appMode,
   setAppMode,
-  lastReportSubMode,
-  activePiezaLabel,
   onPrint,
   onExportFullBackup,
   onImportFullBackup,
@@ -131,12 +129,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </div>
         </div>
 
-        {/* Center: 2 Primary Navigation Modes */}
-        <div className="flex items-center bg-slate-800 p-0.5 rounded-xl border border-slate-700 text-xs shadow-inner">
+        {/* Center: Fixed Navigation Modes */}
+        <div className="flex flex-wrap items-center bg-slate-800 p-0.5 rounded-xl border border-slate-700 text-xs shadow-inner gap-0.5">
           <button
             type="button"
             onClick={() => setAppMode('obras')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
               appMode === 'obras'
                 ? 'bg-blue-600 text-white shadow'
                 : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
@@ -146,19 +144,45 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <span>Obras y Control</span>
           </button>
 
+          <div className="h-4 w-px bg-slate-700 mx-0.5" aria-hidden="true" />
+
           <button
             type="button"
-            onClick={() => setAppMode(lastReportSubMode)}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
-              isEditingReport
+            onClick={() => setAppMode('cards')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
+              appMode === 'cards'
                 ? 'bg-blue-600 text-white shadow'
                 : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
             }`}
           >
-            <ClipboardEdit className="w-3.5 h-3.5" />
-            <span>
-              {activePiezaLabel ? `Informe: ${activePiezaLabel}` : 'Editor del Informe'}
-            </span>
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>Tarjetas</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAppMode('preview')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
+              appMode === 'preview'
+                ? 'bg-blue-600 text-white shadow'
+                : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Vista Informe</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAppMode('split')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
+              appMode === 'split'
+                ? 'bg-blue-600 text-white shadow'
+                : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
+            }`}
+          >
+            <Columns className="w-3.5 h-3.5" />
+            <span>Dividida</span>
           </button>
         </div>
 
