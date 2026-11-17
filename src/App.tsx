@@ -15,6 +15,7 @@ import { SignatureModal } from './components/SignatureModal';
 import {
   buildReportForPieza,
   calculateGananciaExploracion,
+  cleanCroquisDataUrl,
   computeEspesoresEvaluadosFromDetalles,
   computeRangoAplicadoFromThicknesses,
   computeShowOkStamp,
@@ -215,6 +216,10 @@ export default function App() {
   const hydratedReportRef = React.useRef(false);
   const hasUserEditedObrasRef = React.useRef(false);
   const hasUserEditedReportRef = React.useRef(false);
+  const obrasRef = React.useRef(obras);
+  obrasRef.current = obras;
+  const reportRef = React.useRef(report);
+  reportRef.current = report;
 
   const handleSetAppMode = (mode: MainAppMode) => {
     setAppMode(mode);
@@ -234,24 +239,101 @@ export default function App() {
       if (cancelled) return;
 
       hydratedObrasRef.current = true;
+      const resolvedObras =
+        Array.isArray(idbObras) && idbObras.length > 0 && !hasUserEditedObrasRef.current
+          ? mergeWithSeededObras(idbObras)
+          : obrasRef.current;
+
       if (Array.isArray(idbObras) && idbObras.length > 0 && !hasUserEditedObrasRef.current) {
-        setObras(mergeWithSeededObras(idbObras));
+        setObras(resolvedObras);
       } else {
-        setObras((latest) => {
-          void persistObras(latest);
-          return latest;
-        });
+        void persistObras(resolvedObras);
       }
 
       hydratedReportRef.current = true;
+      const resolvedReport =
+        idbReport && !hasUserEditedReportRef.current
+          ? normalizeLoadedReport(idbReport)
+          : reportRef.current;
+
       if (idbReport && !hasUserEditedReportRef.current) {
-        setReport(normalizeLoadedReport(idbReport));
+        setReport(resolvedReport);
       } else {
-        setReport((latest) => {
-          void persistReport(latest);
-          return latest;
-        });
+        void persistReport(resolvedReport);
       }
+
+      // One-time background cleanup across all saved pieces so any previously imported croquis
+      // also loses embedded A..L stamp boxes, Evaluación boxes, and thin outer PDF borders.
+      const uniqueImages = new Set<string>();
+      for (const o of resolvedObras) {
+        for (const c of o.caratulas) {
+          if (c.croquisCustomImage) uniqueImages.add(c.croquisCustomImage);
+          for (const p of c.piezas) {
+            if (p.reportData?.croquisCustomImage) {
+              uniqueImages.add(p.reportData.croquisCustomImage);
+            }
+          }
+        }
+      }
+      if (resolvedReport?.croquisCustomImage) {
+        uniqueImages.add(resolvedReport.croquisCustomImage);
+      }
+      if (uniqueImages.size === 0) return;
+
+      const cleanedMap = new Map<string, string>();
+      for (const rawImg of uniqueImages) {
+        if (cancelled) return;
+        const cleaned = await cleanCroquisDataUrl(rawImg);
+        if (cleaned) {
+          cleanedMap.set(rawImg, cleaned);
+        }
+      }
+      if (cancelled || cleanedMap.size === 0) return;
+
+      setObras((prev) => {
+        let anyChanged = false;
+        const nextObras = prev.map((obra) => {
+          let obraChanged = false;
+          const nextCaratulas = obra.caratulas.map((car) => {
+            const carCleaned = car.croquisCustomImage
+              ? cleanedMap.get(car.croquisCustomImage)
+              : undefined;
+            let piezasChanged = false;
+            const nextPiezas = car.piezas.map((p) => {
+              const pImg = p.reportData?.croquisCustomImage;
+              const pCleaned = pImg ? cleanedMap.get(pImg) : undefined;
+              if (!pCleaned || !p.reportData) return p;
+              piezasChanged = true;
+              return {
+                ...p,
+                reportData: {
+                  ...p.reportData,
+                  croquisCustomImage: pCleaned,
+                },
+              };
+            });
+            if (!carCleaned && !piezasChanged) return car;
+            obraChanged = true;
+            return {
+              ...car,
+              ...(carCleaned ? { croquisCustomImage: carCleaned } : {}),
+              piezas: nextPiezas,
+            };
+          });
+          if (!obraChanged) return obra;
+          anyChanged = true;
+          return { ...obra, caratulas: nextCaratulas };
+        });
+        return anyChanged ? nextObras : prev;
+      });
+
+      setReport((prev) => {
+        const cleaned = prev.croquisCustomImage
+          ? cleanedMap.get(prev.croquisCustomImage)
+          : undefined;
+        if (!cleaned) return prev;
+        return { ...prev, croquisCustomImage: cleaned };
+      });
     })();
 
     return () => {
@@ -378,7 +460,7 @@ export default function App() {
           );
         }
       }
-      // Auto-aggregate Espesores evaluados from involved details (A, B, C, D)
+      // Auto-aggregate Espesores evaluados from involved details (A..L)
       const detailChanged =
         'detalleAEspesor' in updated ||
         'detalleBEspesor' in updated ||
@@ -388,6 +470,7 @@ export default function App() {
         'detalleBStatus' in updated ||
         'detalleCStatus' in updated ||
         'detalleDStatus' in updated ||
+        'detallesExtra' in updated ||
         'numeroDetalles' in updated ||
         'detallesActivos' in updated;
 
@@ -410,18 +493,24 @@ export default function App() {
         }
       }
 
-      // Auto-sum Long. sold from details (A, B, C, D) into sumatoriaLongitudSoldadura
+      // Auto-sum Long. sold from details (A..L) into sumatoriaLongitudSoldadura
       const longSoldChanged =
         'detalleALongSold' in updated ||
         'detalleBLongSold' in updated ||
         'detalleCLongSold' in updated ||
-        'detalleDLongSold' in updated;
+        'detalleDLongSold' in updated ||
+        'detallesExtra' in updated;
+
+      const anyExtraLongSold = next.detallesExtra
+        ? Object.values(next.detallesExtra).some((d) => Boolean((d?.longSold || '').trim()))
+        : false;
 
       const anyLongSoldValue = Boolean(
         (next.detalleALongSold || '').trim() ||
           (next.detalleBLongSold || '').trim() ||
           (next.detalleCLongSold || '').trim() ||
-          (next.detalleDLongSold || '').trim()
+          (next.detalleDLongSold || '').trim() ||
+          anyExtraLongSold
       );
 
       if (
@@ -440,6 +529,7 @@ export default function App() {
         'detalleBStatus' in updated ||
         'detalleCStatus' in updated ||
         'detalleDStatus' in updated ||
+        'detallesExtra' in updated ||
         'numeroDetalles' in updated ||
         'detallesActivos' in updated
       ) {

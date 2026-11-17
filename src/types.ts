@@ -28,6 +28,12 @@ export interface DrawingAnnotation {
 
 export type DetailStatus = 'VACIO' | 'OK' | 'REPARAR' | 'REP_OK' | 'NA';
 
+export interface ExtraDetailZone {
+  espesor: string;
+  status: DetailStatus;
+  longSold?: string;
+}
+
 export interface ReportData {
   // Header Meta
   tituloDoc: string;
@@ -100,8 +106,9 @@ export interface ReportData {
   };
   croquisAnnotations: DrawingAnnotation[];
   palpadorNormalEvaluacion: 'aceptable' | 'no_aceptable' | '';
-  numeroDetalles: 1 | 2 | 3 | 4;
-  detallesActivos?: Array<'A' | 'B' | 'C' | 'D'>;
+  numeroDetalles: number;
+  detallesActivos?: string[];
+  detallesExtra?: Record<string, ExtraDetailZone>;
   detalleAEspesor: string;
   detalleAStatus: DetailStatus;
   detalleALongSold?: string;
@@ -153,7 +160,7 @@ export interface CaratulaConfig {
   empalmeATope: boolean;
   croquisPiezaTipo: ReportData['croquisPiezaTipo'];
   croquisCustomImage?: string | null;
-  numeroDetalles: 1 | 2 | 3 | 4;
+  numeroDetalles: number;
   ultimoEnsayoRegistrado?: number;
   piezas: PiezaItem[];
 }

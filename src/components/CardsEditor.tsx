@@ -1,13 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { DetailStatus, EnsayoRow, ReportData } from '../types';
 import {
+  buildDetailZonePatch,
   calculateGananciaExploracion,
   DetailLetter,
   ESPESOR_RANGO_OPTIONS,
+  EXTENDED_DETAIL_LETTERS,
   formatRangoAplicado,
   getActiveDetailLetters,
+  getDetailZoneData,
+  getNextAvailableZoneLetter,
   getThicknessOption,
   hasEnsayoRowData,
+  isCoreDetailLetter,
   normalizeCorrelativeFallas,
 } from '../utils';
 import {
@@ -38,7 +43,7 @@ interface CardsEditorProps {
 }
 
 interface DetailCardControlProps {
-  label: 'A' | 'B' | 'C' | 'D';
+  label: string;
   espesor: string;
   longSold: string;
   status: DetailStatus;
@@ -157,11 +162,8 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
     });
   };
 
-  const handleDetailStatusChange = (
-    key: 'detalleAStatus' | 'detalleBStatus' | 'detalleCStatus' | 'detalleDStatus',
-    status: DetailStatus
-  ) => {
-    const updates: Partial<ReportData> = { [key]: status };
+  const handleDetailStatusChange = (letter: string, status: DetailStatus) => {
+    const updates: Partial<ReportData> = buildDetailZonePatch(data, letter, { status });
     if (status === 'REPARAR') {
       if (data.resultadoEnsayo === 'APROBADO' || data.resultadoEnsayo === '') {
         updates.resultadoEnsayo = 'CONDICIONAL';
@@ -203,21 +205,20 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
     }, 30);
   };
 
-  const allZoneLetters: DetailLetter[] = ['A', 'B', 'C', 'D'];
   const lugarOptions = getActiveDetailLetters(data);
-  const removedZoneLetters = allZoneLetters.filter((l) => !lugarOptions.includes(l));
+  const nextZoneLetter = getNextAvailableZoneLetter(lugarOptions);
+  const maxActiveZoneIdx = lugarOptions.reduce((acc, l) => {
+    const idx = (EXTENDED_DETAIL_LETTERS as readonly string[]).indexOf(l);
+    return Math.max(acc, idx);
+  }, -1);
+  const removedZoneLetters = EXTENDED_DETAIL_LETTERS.filter(
+    (l, idx) => !lugarOptions.includes(l) && (idx < 4 || idx < maxActiveZoneIdx)
+  );
 
-  const detalleFieldMap = {
-    A: 'detalleAStatus',
-    B: 'detalleBStatus',
-    C: 'detalleCStatus',
-    D: 'detalleDStatus',
-  } as const;
-
-  const handleSetZoneCount = (count: 1 | 2 | 3 | 4) => {
-    const nextLetters = allZoneLetters.slice(0, count);
+  const handleSetZoneCount = (count: number) => {
+    const nextLetters = EXTENDED_DETAIL_LETTERS.slice(0, count);
     onChange({
-      numeroDetalles: count,
+      numeroDetalles: nextLetters.length,
       detallesActivos: nextLetters,
     });
   };
@@ -225,71 +226,74 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   const handleRemoveZone = (letter: DetailLetter) => {
     if (lugarOptions.length <= 1) return;
     const nextLetters = lugarOptions.filter((l) => l !== letter);
-    const updates: Partial<ReportData> = {
+    const resetPatch = buildDetailZonePatch(data, letter, {
+      espesor: '',
+      status: 'VACIO',
+      longSold: '',
+    });
+    onChange({
+      ...resetPatch,
       detallesActivos: nextLetters,
-      numeroDetalles: nextLetters.length as 1 | 2 | 3 | 4,
-    };
-    if (letter === 'A') {
-      updates.detalleAStatus = 'VACIO';
-      updates.detalleAEspesor = '';
-      updates.detalleALongSold = '';
-    } else if (letter === 'B') {
-      updates.detalleBStatus = 'VACIO';
-      updates.detalleBEspesor = '';
-      updates.detalleBLongSold = '';
-    } else if (letter === 'C') {
-      updates.detalleCStatus = 'VACIO';
-      updates.detalleCEspesor = '';
-      updates.detalleCLongSold = '';
-    } else if (letter === 'D') {
-      updates.detalleDStatus = 'VACIO';
-      updates.detalleDEspesor = '';
-      updates.detalleDLongSold = '';
-    }
-    onChange(updates);
+      numeroDetalles: nextLetters.length,
+    });
   };
 
   const handleAddZone = (letter: DetailLetter) => {
     if (lugarOptions.includes(letter)) return;
-    const nextLetters = allZoneLetters.filter(
+    const nextLetters = EXTENDED_DETAIL_LETTERS.filter(
       (l) => lugarOptions.includes(l) || l === letter
     );
     onChange({
       detallesActivos: nextLetters,
-      numeroDetalles: nextLetters.length as 1 | 2 | 3 | 4,
+      numeroDetalles: nextLetters.length,
     });
+  };
+
+  const handleAddOneZone = () => {
+    if (!nextZoneLetter) return;
+    handleAddZone(nextZoneLetter);
   };
 
   const activeFlawRows = data.tablaRegistro.filter((r) => hasEnsayoRowData(r));
   const hasAnyFlaws = activeFlawRows.length > 0;
   const allActiveNonNaAreOk =
-    lugarOptions.some((sec) => data[detalleFieldMap[sec]] !== 'NA') &&
-    lugarOptions.every(
-      (sec) => data[detalleFieldMap[sec]] === 'OK' || data[detalleFieldMap[sec]] === 'NA'
-    );
+    lugarOptions.some((sec) => getDetailZoneData(data, sec).status !== 'NA') &&
+    lugarOptions.every((sec) => {
+      const st = getDetailZoneData(data, sec).status;
+      return st === 'OK' || st === 'NA';
+    });
   const isOkGeneralActive = !hasAnyFlaws && allActiveNonNaAreOk && data.showOkStampTabla1;
 
   const handleOkGeneral = () => {
     if (hasAnyFlaws) return;
     const updates: Partial<ReportData> = {};
-    if (isOkGeneralActive) {
-      for (const sec of lugarOptions) {
-        const key = detalleFieldMap[sec];
-        if (data[key] !== 'NA') {
-          updates[key] = 'VACIO';
-        }
+    let nextExtra = data.detallesExtra ? { ...data.detallesExtra } : undefined;
+    const targetStatus: DetailStatus = isOkGeneralActive ? 'VACIO' : 'OK';
+
+    for (const sec of lugarOptions) {
+      const current = getDetailZoneData(data, sec);
+      if (current.status === 'NA') continue;
+      const patch = buildDetailZonePatch(
+        { ...data, detallesExtra: nextExtra },
+        sec,
+        { status: targetStatus }
+      );
+      if (patch.detallesExtra) {
+        nextExtra = patch.detallesExtra;
+      } else {
+        Object.assign(updates, patch);
       }
+    }
+    if (nextExtra) {
+      updates.detallesExtra = nextExtra;
+    }
+
+    if (isOkGeneralActive) {
       updates.showOkStampTabla1 = false;
       if (data.resultadoEnsayo === 'APROBADO') {
         updates.resultadoEnsayo = '';
       }
     } else {
-      for (const sec of lugarOptions) {
-        const key = detalleFieldMap[sec];
-        if (data[key] !== 'NA') {
-          updates[key] = 'OK';
-        }
-      }
       updates.showOkStampTabla1 = true;
       updates.resultadoEnsayo = 'APROBADO';
       setMinVisibleRows(0);
@@ -297,9 +301,9 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
     onChange(updates);
   };
 
-  const handleDetailZonaOk = (sector: 'A' | 'B' | 'C' | 'D') => {
-    const key = detalleFieldMap[sector];
-    if (data[key] === 'NA') return;
+  const handleDetailZonaOk = (sector: string) => {
+    const currentStatus = getDetailZoneData(data, sector).status;
+    if (currentStatus === 'NA') return;
 
     const sectorHasFlaws = data.tablaRegistro.some(
       (r) => hasEnsayoRowData(r) && r.lugarEnsayo.trim().toUpperCase() === sector
@@ -322,23 +326,22 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
       );
       onChange({
         tablaRegistro: normalizeCorrelativeFallas(cleanedRows),
-        [key]: 'OK',
+        ...buildDetailZonePatch(data, sector, { status: 'OK' }),
       });
       return;
     }
 
-    const nextStatus: DetailStatus = data[key] === 'OK' ? 'VACIO' : 'OK';
+    const nextStatus: DetailStatus = currentStatus === 'OK' ? 'VACIO' : 'OK';
     onChange({
-      [key]: nextStatus,
+      ...buildDetailZonePatch(data, sector, { status: nextStatus }),
       ...(nextStatus === 'VACIO' && data.resultadoEnsayo === 'APROBADO' && !hasAnyFlaws
         ? { resultadoEnsayo: '' }
         : {}),
     });
   };
 
-  const handleDetailFallaConfirmada = (sector: 'A' | 'B' | 'C' | 'D') => {
-    const key = detalleFieldMap[sector];
-    if (data[key] === 'NA') return;
+  const handleDetailFallaConfirmada = (sector: string) => {
+    if (getDetailZoneData(data, sector).status === 'NA') return;
 
     const existingIndices = data.tablaRegistro
       .map((r, i) => (r.lugarEnsayo.trim().toUpperCase() === sector && hasEnsayoRowData(r) ? i : -1))
@@ -373,9 +376,8 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
     });
   };
 
-  const handleDetailReparacionOk = (sector: 'A' | 'B' | 'C' | 'D') => {
-    const key = detalleFieldMap[sector];
-    if (data[key] === 'NA') return;
+  const handleDetailReparacionOk = (sector: string) => {
+    if (getDetailZoneData(data, sector).status === 'NA') return;
 
     const hasSectorFlaw = data.tablaRegistro.some(
       (r) => r.lugarEnsayo.trim().toUpperCase() === sector && hasEnsayoRowData(r)
@@ -984,7 +986,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-semibold text-slate-600">Zonas a ensayar:</span>
               <div className="flex bg-white rounded-lg border border-indigo-200 p-0.5 text-[11px]">
                 {(
@@ -1001,7 +1003,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                     onClick={() => handleSetZoneCount(opt.count)}
                     className={`px-2 py-0.5 rounded font-bold transition-colors ${
                       lugarOptions.length === opt.count &&
-                      lugarOptions.every((l, idx) => l === allZoneLetters[idx])
+                      lugarOptions.every((l, idx) => l === EXTENDED_DETAIL_LETTERS[idx])
                         ? 'bg-indigo-600 text-white'
                         : 'text-slate-600 hover:bg-indigo-50'
                     }`}
@@ -1010,6 +1012,24 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={handleAddOneZone}
+                disabled={!nextZoneLetter}
+                title={
+                  nextZoneLetter
+                    ? `Agregar Zona ${nextZoneLetter}`
+                    : 'Máximo de zonas alcanzado (A-L)'
+                }
+                className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold text-[11px] shadow-xs transition-colors"
+              >
+                <span>+1</span>
+              </button>
+              {lugarOptions.length > 4 && (
+                <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 border border-indigo-300 font-bold text-[10.5px]">
+                  {lugarOptions.length} zonas
+                </span>
+              )}
             </div>
           </div>
 
@@ -1068,37 +1088,25 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
               </div>
             </div>
 
-            {/* Rectángulos de zonas activas (A, B, C, D) con opción para eliminar */}
+            {/* Rectángulos de zonas activas (A..L) con opción para eliminar */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {lugarOptions.map((letter) => {
-                const espField =
-                  letter === 'A'
-                    ? 'detalleAEspesor'
-                    : letter === 'B'
-                    ? 'detalleBEspesor'
-                    : letter === 'C'
-                    ? 'detalleCEspesor'
-                    : 'detalleDEspesor';
-                const longField =
-                  letter === 'A'
-                    ? 'detalleALongSold'
-                    : letter === 'B'
-                    ? 'detalleBLongSold'
-                    : letter === 'C'
-                    ? 'detalleCLongSold'
-                    : 'detalleDLongSold';
-                const statusField = detalleFieldMap[letter];
+                const zoneData = getDetailZoneData(data, letter);
 
                 return (
                   <DetailCardControl
                     key={letter}
                     label={letter}
-                    espesor={data[espField]}
-                    longSold={data[longField] || ''}
-                    status={data[statusField]}
-                    onEspesorChange={(val) => onChange({ [espField]: val })}
-                    onLongSoldChange={(val) => onChange({ [longField]: val })}
-                    onStatusChange={(st) => handleDetailStatusChange(statusField, st)}
+                    espesor={zoneData.espesor}
+                    longSold={zoneData.longSold}
+                    status={zoneData.status}
+                    onEspesorChange={(val) =>
+                      onChange(buildDetailZonePatch(data, letter, { espesor: val }))
+                    }
+                    onLongSoldChange={(val) =>
+                      onChange(buildDetailZonePatch(data, letter, { longSold: val }))
+                    }
+                    onStatusChange={(st) => handleDetailStatusChange(letter, st)}
                     onRemove={
                       lugarOptions.length > 1 ? () => handleRemoveZone(letter) : undefined
                     }
@@ -1223,7 +1231,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
 
               <div className="space-y-1.5">
                 {lugarOptions.map((sec) => {
-                  const status = data[detalleFieldMap[sec]];
+                  const status = getDetailZoneData(data, sec).status;
                   const isNA = status === 'NA';
                   const isZonaOk = status === 'OK';
                   const isFalla = status === 'REPARAR';
@@ -1410,7 +1418,10 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                             type="button"
                             onClick={() => {
                               const sec = row.lugarEnsayo.trim().toUpperCase();
-                              if (sec === 'A' || sec === 'B' || sec === 'C' || sec === 'D') {
+                              if (
+                                sec &&
+                                (lugarOptions.includes(sec) || isCoreDetailLetter(sec))
+                              ) {
                                 onChange({
                                   tablaRegistro: normalizeCorrelativeFallas(
                                     data.tablaRegistro.map((r, i) =>
@@ -1428,7 +1439,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                                         : r
                                     )
                                   ),
-                                  [detalleFieldMap[sec]]: 'OK',
+                                  ...buildDetailZonePatch(data, sec, { status: 'OK' }),
                                 });
                                 setMinVisibleRows((prev) => Math.max(0, prev - 1));
                               } else {

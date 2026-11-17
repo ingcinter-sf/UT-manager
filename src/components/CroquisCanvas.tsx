@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { DetailStatus, ReportData } from '../types';
 import { CircularOkStamp, CircularRepararStamp, CircularRepOkStamp } from './InspectorStamp';
-import { getActiveDetailLetters, readCroquisFileAsDataUrl } from '../utils';
+import { buildDetailZonePatch, getActiveDetailLetters, getDetailZoneData, readCroquisFileAsDataUrl } from '../utils';
 import { Upload, RotateCcw, Trash2, Move, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 
 interface CroquisCanvasProps {
@@ -11,7 +11,7 @@ interface CroquisCanvasProps {
 }
 
 interface DetailBoxProps {
-  label: 'A' | 'B' | 'C' | 'D';
+  label: string;
   espesor: string;
   status: DetailStatus;
   onEspesorChange: (val: string) => void;
@@ -90,8 +90,9 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
-  const [selectedTool, setSelectedTool] = useState<'none' | 'markerA' | 'markerB' | 'markerC' | 'markerD' | 'falla'>('none');
+  const [selectedTool, setSelectedTool] = useState<string>('none');
   const [isDragging, setIsDragging] = useState(false);
+  const activeLetters = getActiveDetailLetters(data);
 
   const transform = data.croquisTransform || { x: 0, y: 0, scale: 1 };
 
@@ -214,20 +215,16 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
     const x = Math.round((e.clientX - rect.left) / cssScale);
     const y = Math.round((e.clientY - rect.top) / cssScale);
 
-    const labelMap = {
-      markerA: 'A',
-      markerB: 'B',
-      markerC: 'C',
-      markerD: 'D',
-      falla: 'Falla',
-    };
+    const markerLabel = selectedTool.startsWith('marker:')
+      ? selectedTool.slice(7)
+      : 'Falla';
 
     const newAnnotation = {
       id: Date.now().toString(),
       type: 'badge' as const,
       x,
       y,
-      label: labelMap[selectedTool],
+      label: markerLabel,
       color: selectedTool === 'falla' ? '#dc2626' : '#1e3a8a',
     };
 
@@ -289,22 +286,25 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               <span className="font-semibold text-slate-700 mr-1">Marcar:</span>
-              {(['markerA', 'markerB', 'markerC', 'markerD'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setSelectedTool(selectedTool === m ? 'none' : m)}
-                  className={`px-1.5 py-0.5 rounded border font-semibold ${
-                    selectedTool === m
-                      ? 'bg-blue-600 text-white border-blue-700'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                  }`}
-                >
-                  +{m.replace('marker', '')}
-                </button>
-              ))}
+              {activeLetters.map((letter) => {
+                const toolId = `marker:${letter}`;
+                return (
+                  <button
+                    key={toolId}
+                    type="button"
+                    onClick={() => setSelectedTool(selectedTool === toolId ? 'none' : toolId)}
+                    className={`px-1.5 py-0.5 rounded border font-semibold ${
+                      selectedTool === toolId
+                        ? 'bg-blue-600 text-white border-blue-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    +{letter}
+                  </button>
+                );
+              })}
               <button
                 type="button"
                 onClick={() => setSelectedTool(selectedTool === 'falla' ? 'none' : 'falla')}
@@ -386,7 +386,13 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
         ref={canvasRef}
         onClick={handleCanvasClick}
         onPointerDown={handleMovePointerDown}
-        className={`relative w-full h-[545px] print:h-[540px] bg-white select-none overflow-hidden flex items-center justify-center group ${
+        className={`relative w-full ${
+          activeLetters.length > 8
+            ? 'h-[435px] print:h-[430px]'
+            : activeLetters.length > 4
+            ? 'h-[485px] print:h-[480px]'
+            : 'h-[545px] print:h-[540px]'
+        } bg-white select-none overflow-hidden flex items-center justify-center group ${
           selectedTool !== 'none'
             ? 'cursor-crosshair ring-2 ring-blue-400'
             : !isPrintMode
@@ -635,33 +641,26 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
         ))}
       </div>
 
-      {/* Bottom Detail Stamp Boxes (A, B, C, D) matching active zones */}
-      <div className="flex items-start justify-center gap-10 mt-2 mb-1 w-full px-4">
-        {getActiveDetailLetters(data).map((letter) => {
-          const espField =
-            letter === 'A'
-              ? 'detalleAEspesor'
-              : letter === 'B'
-              ? 'detalleBEspesor'
-              : letter === 'C'
-              ? 'detalleCEspesor'
-              : 'detalleDEspesor';
-          const statusField =
-            letter === 'A'
-              ? 'detalleAStatus'
-              : letter === 'B'
-              ? 'detalleBStatus'
-              : letter === 'C'
-              ? 'detalleCStatus'
-              : 'detalleDStatus';
+      {/* Bottom Detail Stamp Boxes (A..L) matching active zones */}
+      <div
+        className={`flex flex-wrap items-start justify-center ${
+          activeLetters.length > 4 ? 'gap-x-6 gap-y-2' : 'gap-x-10 gap-y-2'
+        } mt-2 mb-1 w-full px-4`}
+      >
+        {activeLetters.map((letter) => {
+          const zoneData = getDetailZoneData(data, letter);
           return (
             <DetailBox
               key={letter}
               label={letter}
-              espesor={data[espField]}
-              status={data[statusField]}
-              onEspesorChange={(val) => onChange({ [espField]: val })}
-              onStatusChange={(st) => onChange({ [statusField]: st })}
+              espesor={zoneData.espesor}
+              status={zoneData.status}
+              onEspesorChange={(val) =>
+                onChange(buildDetailZonePatch(data, letter, { espesor: val }))
+              }
+              onStatusChange={(st) =>
+                onChange(buildDetailZonePatch(data, letter, { status: st }))
+              }
               isPrintMode={isPrintMode}
             />
           );
