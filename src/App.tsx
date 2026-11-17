@@ -28,10 +28,19 @@ import {
   isPiezaEvaluada,
   isReportEvaluado,
   normalizeCorrelativeFallas,
+  reconcileCaratulaHojasResumen,
   syncCaratulaAfterPiezaControl,
   syncObraWithReportUpdate,
   syncSectorsFromTablaRegistro,
 } from './utils';
+import {
+  loadObrasFromIDB,
+  loadReportFromIDB,
+  OBRAS_STORAGE_KEY,
+  persistObras,
+  persistReport,
+  REPORT_STORAGE_KEY,
+} from './storage';
 import {
   FileText,
   CheckCircle,
@@ -43,9 +52,6 @@ import {
   Eye,
   Columns,
 } from 'lucide-react';
-
-const STORAGE_KEY = 'cinter_end_ultrasonido_report_v3';
-const OBRAS_STORAGE_KEY = 'cinter_end_ultrasonido_obras_v1';
 
 const ensureCorrelativeFallas = (data: ReportData): ReportData => {
   if (!Array.isArray(data.tablaRegistro)) return data;
@@ -76,23 +82,104 @@ const ensureCorrelativeFallas = (data: ReportData): ReportData => {
   };
 };
 
+const normalizeLoadedReport = (raw: ReportData): ReportData => {
+  const parsed = ensureCorrelativeFallas(raw);
+  if (!parsed.resultadoEnsayo && !parsed.fechaEvaluacion) {
+    return {
+      ...parsed,
+      palpadorNormalEvaluacion: parsed.palpadorNormalEvaluacion || 'aceptable',
+      indicacionesNoRelevantes: parsed.indicacionesNoRelevantes || 'SI',
+    };
+  }
+  return parsed;
+};
+
+const mergeWithSeededObras = (parsed: ObraItem[]): ObraItem[] => {
+  const merged = parsed.map((obra: ObraItem) => {
+    const seed = initialObras.find(
+      (s) => s.nombre.trim().toUpperCase() === (obra.nombre || '').trim().toUpperCase()
+    );
+    const enrichedCaratulas = obra.caratulas.map((car) => {
+      const seedCar = seed?.caratulas.find(
+        (sc) => sc.letra.trim().toUpperCase() === car.letra.trim().toUpperCase()
+      );
+      const patchedPiezas = car.piezas.map((p) => {
+        if (
+          p.reportData &&
+          !p.reportData.resultadoEnsayo &&
+          !p.reportData.fechaEvaluacion &&
+          (!p.reportData.palpadorNormalEvaluacion || !p.reportData.indicacionesNoRelevantes)
+        ) {
+          return {
+            ...p,
+            reportData: {
+              ...p.reportData,
+              palpadorNormalEvaluacion: p.reportData.palpadorNormalEvaluacion || 'aceptable',
+              indicacionesNoRelevantes: p.reportData.indicacionesNoRelevantes || 'SI',
+            },
+          };
+        }
+        return p;
+      });
+      if (
+        seedCar &&
+        car.ultimoEnsayoRegistrado === undefined &&
+        seedCar.ultimoEnsayoRegistrado !== undefined
+      ) {
+        return {
+          ...car,
+          piezas: patchedPiezas,
+          ultimoEnsayoRegistrado: seedCar.ultimoEnsayoRegistrado,
+        };
+      }
+      return { ...car, piezas: patchedPiezas };
+    });
+
+    // Only inject seeded hojasResumen when field was never initialized (undefined),
+    // never overwrite an intentionally cleared/empty [] array.
+    const needsHojas =
+      !Array.isArray(obra.hojasResumen) &&
+      Boolean(seed?.hojasResumen && seed.hojasResumen.length > 0);
+
+    let nextObra: ObraItem = {
+      ...obra,
+      caratulas: enrichedCaratulas,
+      hojasResumen: needsHojas ? seed!.hojasResumen : obra.hojasResumen,
+    };
+
+    // Reconcile any stale hojasResumen against active pieces / reset carátulas
+    for (const car of nextObra.caratulas) {
+      if (car.piezas.length > 0 || car.ultimoEnsayoRegistrado === 0) {
+        const reconciled = reconcileCaratulaHojasResumen(nextObra, car);
+        if (reconciled !== nextObra.hojasResumen) {
+          nextObra = { ...nextObra, hojasResumen: reconciled };
+        }
+      }
+    }
+
+    return nextObra;
+  });
+
+  for (const seed of initialObras) {
+    const exists = merged.some(
+      (o: ObraItem) => (o.nombre || '').trim().toUpperCase() === seed.nombre.trim().toUpperCase()
+    );
+    if (!exists) {
+      merged.unshift(seed);
+    }
+  }
+  return merged;
+};
+
 export default function App() {
   const [report, setReport] = useState<ReportData>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const saved = localStorage.getItem(REPORT_STORAGE_KEY);
       if (saved) {
-        const parsed = ensureCorrelativeFallas(JSON.parse(saved));
-        if (!parsed.resultadoEnsayo && !parsed.fechaEvaluacion) {
-          return {
-            ...parsed,
-            palpadorNormalEvaluacion: parsed.palpadorNormalEvaluacion || 'aceptable',
-            indicacionesNoRelevantes: parsed.indicacionesNoRelevantes || 'SI',
-          };
-        }
-        return parsed;
+        return normalizeLoadedReport(JSON.parse(saved));
       }
     } catch (e) {
-      console.warn('Could not load from localStorage', e);
+      console.warn('Could not load report from localStorage', e);
     }
     return { ...modeloActualizadoReport };
   });
@@ -103,67 +190,7 @@ export default function App() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          const merged = parsed.map((obra: ObraItem) => {
-            const seed = initialObras.find(
-              (s) => s.nombre.trim().toUpperCase() === (obra.nombre || '').trim().toUpperCase()
-            );
-            if (!seed) return obra;
-            const needsHojas =
-              (!obra.hojasResumen || obra.hojasResumen.length === 0) &&
-              Boolean(seed.hojasResumen && seed.hojasResumen.length > 0);
-            const enrichedCaratulas = obra.caratulas.map((car) => {
-              const seedCar = seed.caratulas.find(
-                (sc) => sc.letra.trim().toUpperCase() === car.letra.trim().toUpperCase()
-              );
-              const patchedPiezas = car.piezas.map((p) => {
-                if (
-                  p.reportData &&
-                  !p.reportData.resultadoEnsayo &&
-                  !p.reportData.fechaEvaluacion &&
-                  (!p.reportData.palpadorNormalEvaluacion || !p.reportData.indicacionesNoRelevantes)
-                ) {
-                  return {
-                    ...p,
-                    reportData: {
-                      ...p.reportData,
-                      palpadorNormalEvaluacion:
-                        p.reportData.palpadorNormalEvaluacion || 'aceptable',
-                      indicacionesNoRelevantes:
-                        p.reportData.indicacionesNoRelevantes || 'SI',
-                    },
-                  };
-                }
-                return p;
-              });
-              if (
-                seedCar &&
-                car.ultimoEnsayoRegistrado === undefined &&
-                seedCar.ultimoEnsayoRegistrado !== undefined
-              ) {
-                return {
-                  ...car,
-                  piezas: patchedPiezas,
-                  ultimoEnsayoRegistrado: seedCar.ultimoEnsayoRegistrado,
-                };
-              }
-              return { ...car, piezas: patchedPiezas };
-            });
-            return {
-              ...obra,
-              caratulas: enrichedCaratulas,
-              hojasResumen: needsHojas ? seed.hojasResumen : obra.hojasResumen,
-            };
-          });
-          for (const seed of initialObras) {
-            const exists = merged.some(
-              (o: ObraItem) =>
-                (o.nombre || '').trim().toUpperCase() === seed.nombre.trim().toUpperCase()
-            );
-            if (!exists) {
-              merged.unshift(seed);
-            }
-          }
-          return merged;
+          return mergeWithSeededObras(parsed);
         }
       }
     } catch (e) {
@@ -184,6 +211,10 @@ export default function App() {
   const [showOriginalPdfModal, setShowOriginalPdfModal] = useState(false);
   const [isHojaResumenOpen, setIsHojaResumenOpen] = useState(false);
   const lastLoadedReportRef = React.useRef<ReportData | null>(null);
+  const hydratedObrasRef = React.useRef(false);
+  const hydratedReportRef = React.useRef(false);
+  const hasUserEditedObrasRef = React.useRef(false);
+  const hasUserEditedReportRef = React.useRef(false);
 
   const handleSetAppMode = (mode: MainAppMode) => {
     setAppMode(mode);
@@ -192,21 +223,51 @@ export default function App() {
     }
   };
 
-  // Auto-save active report & obras to LocalStorage
+  // Hydrate persisted obras & report from IndexedDB (supports large PDFs & croquis images beyond localStorage 5MB quota)
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(report));
-    } catch (e) {
-      console.warn('Could not save to localStorage', e);
-    }
+    let cancelled = false;
+    (async () => {
+      const [idbObras, idbReport] = await Promise.all([
+        loadObrasFromIDB(),
+        loadReportFromIDB(),
+      ]);
+      if (cancelled) return;
+
+      hydratedObrasRef.current = true;
+      if (Array.isArray(idbObras) && idbObras.length > 0 && !hasUserEditedObrasRef.current) {
+        setObras(mergeWithSeededObras(idbObras));
+      } else {
+        setObras((latest) => {
+          void persistObras(latest);
+          return latest;
+        });
+      }
+
+      hydratedReportRef.current = true;
+      if (idbReport && !hasUserEditedReportRef.current) {
+        setReport(normalizeLoadedReport(idbReport));
+      } else {
+        setReport((latest) => {
+          void persistReport(latest);
+          return latest;
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Auto-save active report & obras to IndexedDB + LocalStorage once hydrated or edited
+  useEffect(() => {
+    if (!hydratedReportRef.current && !hasUserEditedReportRef.current) return;
+    void persistReport(report);
   }, [report]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(OBRAS_STORAGE_KEY, JSON.stringify(obras));
-    } catch (e) {
-      console.warn('Could not save obras to localStorage', e);
-    }
+    if (!hydratedObrasRef.current && !hasUserEditedObrasRef.current) return;
+    void persistObras(obras);
   }, [obras]);
 
   // Sync edits from active report back into the selected Pieza & Obra Control / Hojas Resumen
@@ -263,9 +324,15 @@ export default function App() {
 
         if (!matchedCaratulaId) return obra;
 
+        const updatedCaratulaObj = updatedCaratulas.find((c) => c.id === matchedCaratulaId);
+        const reconciledHojas = updatedCaratulaObj
+          ? reconcileCaratulaHojasResumen(obra, updatedCaratulaObj)
+          : obra.hojasResumen;
+
         const baseObra: ObraItem = {
           ...obra,
           caratulas: updatedCaratulas,
+          hojasResumen: reconciledHojas,
         };
 
         const shouldRegisterHoja = Boolean(report.resultadoEnsayo);
@@ -276,11 +343,14 @@ export default function App() {
           report,
           shouldRegisterHoja
         );
-        if (syncedObra !== baseObra) {
+        if (syncedObra !== baseObra || reconciledHojas !== obra.hojasResumen) {
           changed = true;
         }
         return syncedObra;
       });
+      if (changed) {
+        hasUserEditedObrasRef.current = true;
+      }
       return changed ? nextObras : prev;
     });
   }, [report, activePiezaId]);
@@ -291,6 +361,7 @@ export default function App() {
   };
 
   const updateReport = (updated: Partial<ReportData>) => {
+    hasUserEditedReportRef.current = true;
     setReport((prev) => {
       let next = { ...prev, ...updated };
       // Always maintain the formula: Ganancia exploración = referencia + transferencia + barrido
@@ -411,6 +482,7 @@ export default function App() {
     lastLoadedReportRef.current = built;
 
     if (alreadyEvaluated) {
+      hasUserEditedObrasRef.current = true;
       setObras((prev) =>
         prev.map((o) => {
           if (o.id !== obra.id) return o;
@@ -438,6 +510,7 @@ export default function App() {
       );
     }
 
+    hasUserEditedReportRef.current = true;
     setSelectedObraId(obra.id);
     setSelectedCaratulaId(caratula.id);
     setActivePiezaId(pieza.id);
@@ -451,6 +524,7 @@ export default function App() {
 
   const handlePrint = () => {
     if (activePiezaId) {
+      hasUserEditedObrasRef.current = true;
       setObras((prev) =>
         prev.map((obra) => {
           const matchingCar = obra.caratulas.find((c) =>
@@ -473,8 +547,14 @@ export default function App() {
             };
             return syncCaratulaAfterPiezaControl(rawCar, activePiezaId, obra);
           });
+          const updatedCar = nextCaratulas.find((c) => c.id === matchingCar.id)!;
+          const baseObra: ObraItem = {
+            ...obra,
+            caratulas: nextCaratulas,
+            hojasResumen: reconcileCaratulaHojasResumen(obra, updatedCar),
+          };
           return syncObraWithReportUpdate(
-            { ...obra, caratulas: nextCaratulas },
+            baseObra,
             matchingCar.id,
             report.ensayoNumero,
             report,
@@ -513,11 +593,13 @@ export default function App() {
     try {
       const parsed = JSON.parse(fileContent);
       if (parsed && Array.isArray(parsed.obras)) {
+        hasUserEditedObrasRef.current = true;
         setObras(parsed.obras);
         setSelectedObraId(null);
         setSelectedCaratulaId(null);
         setActivePiezaId(null);
         if (parsed.activeReport) {
+          hasUserEditedReportRef.current = true;
           setReport(ensureCorrelativeFallas(parsed.activeReport));
         }
         handleSetAppMode('obras');
@@ -529,6 +611,7 @@ export default function App() {
         return;
       }
       if (Array.isArray(parsed)) {
+        hasUserEditedObrasRef.current = true;
         setObras(parsed);
         setSelectedObraId(null);
         setSelectedCaratulaId(null);
@@ -538,6 +621,7 @@ export default function App() {
         return;
       }
       if (parsed && typeof parsed === 'object' && 'identificacionPieza' in parsed) {
+        hasUserEditedReportRef.current = true;
         setReport(ensureCorrelativeFallas(parsed as ReportData));
         handleSetAppMode('cards');
         showToast('Se cargó un informe individual desde el archivo seleccionado');
@@ -564,6 +648,7 @@ export default function App() {
   };
 
   const handleImportJson = (importedData: ReportData) => {
+    hasUserEditedReportRef.current = true;
     setReport(ensureCorrelativeFallas(importedData));
     handleSetAppMode('cards');
     showToast('Reporte importado correctamente');
@@ -848,7 +933,10 @@ export default function App() {
           <div className="w-full animate-in fade-in duration-150">
             <ObrasWorkspace
               obras={obras}
-              onChangeObras={setObras}
+              onChangeObras={(updated) => {
+                hasUserEditedObrasRef.current = true;
+                setObras(updated);
+              }}
               selectedObraId={selectedObraId}
               setSelectedObraId={setSelectedObraId}
               selectedCaratulaId={selectedCaratulaId}

@@ -17,6 +17,18 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
  * Utility functions for CINTER Ultrasonic Inspection Report
  */
 
+export const canvasToCompactDataUrl = (canvas: HTMLCanvasElement): string => {
+  try {
+    const webp = canvas.toDataURL('image/webp', 0.9);
+    if (webp.startsWith('data:image/webp')) {
+      return webp;
+    }
+  } catch {
+    // Fallback to PNG if WebP encoding is unsupported
+  }
+  return canvas.toDataURL('image/png');
+};
+
 export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
   const isPdf =
     file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
@@ -47,7 +59,7 @@ export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
         ctx.drawImage(img, 0, 0);
         const erased = eraseIsolatedStampBoxesOnCanvas(ctx, 0, 0, canvas.width, canvas.height);
         if (erased > 0) {
-          return canvas.toDataURL('image/png');
+          return canvasToCompactDataUrl(canvas);
         }
       }
     } catch {
@@ -131,11 +143,11 @@ export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
       tCtx.fillStyle = '#ffffff';
       tCtx.fillRect(0, 0, cropW, cropH);
       tCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
-      return trimmed.toDataURL('image/png');
+      return canvasToCompactDataUrl(trimmed);
     }
   }
 
-  return canvas.toDataURL('image/png');
+  return canvasToCompactDataUrl(canvas);
 };
 
 export type DetailLetter = 'A' | 'B' | 'C' | 'D';
@@ -568,29 +580,87 @@ export const getNextUtForCaratula = (
   obra?: ObraItem
 ): number => {
   const evaluatedPiezas = caratula.piezas.filter(isPiezaEvaluada);
-  const maxEvaluatedUt = evaluatedPiezas
+  const evalUts = evaluatedPiezas
     .map((p) => parseInt(p.ensayoNumero, 10))
-    .filter((n) => !isNaN(n))
-    .reduce((acc, n) => Math.max(acc, n), 0);
+    .filter((n) => !isNaN(n) && n > 0);
+  const maxEvaluatedUt = evalUts.reduce((acc, n) => Math.max(acc, n), 0);
+  const minEvaluatedUt = evalUts.length > 0 ? Math.min(...evalUts) : 0;
 
   const letraNorm = caratula.letra.trim().toUpperCase();
-  const maxHojaUt =
+  const matchingHojas = (obra?.hojasResumen || []).filter(
+    (h) => h.caratulaLetra.trim().toUpperCase() === letraNorm
+  );
+  // Only count hojas that precede the current piece range as historical priors;
+  // sheets overlapping current evaluated pieces reflect live/stale ranges and must not inflate next UT.
+  const maxHistoricalHojaUt =
     caratula.ultimoEnsayoRegistrado === 0
       ? 0
-      : (obra?.hojasResumen || [])
-          .filter((h) => h.caratulaLetra.trim().toUpperCase() === letraNorm)
-          .reduce((acc, h) => Math.max(acc, h.utHasta || 0), 0);
+      : (minEvaluatedUt > 0
+          ? matchingHojas.filter((h) => (h.utHasta || 0) < minEvaluatedUt)
+          : matchingHojas
+        ).reduce((acc, h) => Math.max(acc, h.utHasta || 0), 0);
 
   const lastRegistered = Number(caratula.ultimoEnsayoRegistrado || 0);
   const isInflatedByPending =
-    caratula.piezas.length > 0 && evaluatedPiezas.length === 0 && maxHojaUt === 0;
+    caratula.piezas.length > 0 && evaluatedPiezas.length === 0 && maxHistoricalHojaUt === 0;
 
-  const baseline = Math.max(
-    maxEvaluatedUt,
-    maxHojaUt,
-    isInflatedByPending || isNaN(lastRegistered) ? 0 : lastRegistered
-  );
+  const baseline =
+    evaluatedPiezas.length > 0
+      ? Math.max(maxEvaluatedUt, maxHistoricalHojaUt)
+      : Math.max(
+          maxHistoricalHojaUt,
+          isInflatedByPending || isNaN(lastRegistered) ? 0 : lastRegistered
+        );
   return baseline + 1;
+};
+
+export const reconcileCaratulaHojasResumen = (
+  obra: ObraItem,
+  caratula: CaratulaConfig
+): HojaResumenItem[] => {
+  const existingHojas = Array.isArray(obra.hojasResumen) ? obra.hojasResumen : [];
+  const letraNorm = caratula.letra.trim().toUpperCase();
+  const evalUts = caratula.piezas
+    .filter(isPiezaEvaluada)
+    .map((p) => parseInt(p.ensayoNumero, 10))
+    .filter((n) => !isNaN(n) && n > 0);
+
+  if (evalUts.length === 0) {
+    if (caratula.ultimoEnsayoRegistrado === 0) {
+      return existingHojas.filter(
+        (h) => h.caratulaLetra.trim().toUpperCase() !== letraNorm
+      );
+    }
+    return existingHojas;
+  }
+
+  const minEvalUt = Math.min(...evalUts);
+  const maxEvalUt = Math.max(...evalUts);
+
+  const nextHojas: HojaResumenItem[] = [];
+  for (const h of existingHojas) {
+    if (h.caratulaLetra.trim().toUpperCase() !== letraNorm) {
+      nextHojas.push(h);
+      continue;
+    }
+    // Keep strictly historical prior sheets untouched
+    if ((h.utHasta || 0) < minEvalUt) {
+      nextHojas.push(h);
+      continue;
+    }
+    // Drop sheets whose entire range sits above remaining evaluated UTs
+    if ((h.utDesde || 0) > maxEvalUt) {
+      continue;
+    }
+    // Clamp overlapping sheet upper bound to maxEvalUt
+    const clampedHasta = Math.min(h.utHasta || maxEvalUt, maxEvalUt);
+    if (clampedHasta >= (h.utDesde || 1)) {
+      nextHojas.push(
+        clampedHasta === h.utHasta ? h : { ...h, utHasta: clampedHasta }
+      );
+    }
+  }
+  return nextHojas;
 };
 
 export const syncCaratulaAfterPiezaControl = (
@@ -643,22 +713,27 @@ export const syncCaratulaAfterPiezaControl = (
 
   const sortedPiezas = sortPiezasForCaratula(workingPiezas);
   const evaluated = sortedPiezas.filter(isPiezaEvaluada);
-  const maxEvalUt = evaluated
+  const evalUts = evaluated
     .map((p) => parseInt(p.ensayoNumero, 10))
-    .filter((n) => !isNaN(n))
-    .reduce((acc, n) => Math.max(acc, n), 0);
+    .filter((n) => !isNaN(n) && n > 0);
+  const maxEvalUt = evalUts.reduce((acc, n) => Math.max(acc, n), 0);
+  const minEvalUt = evalUts.length > 0 ? Math.min(...evalUts) : 0;
 
   const letraNorm = caratula.letra.trim().toUpperCase();
-  const maxHojaUt =
+  const matchingHojas = (obra?.hojasResumen || []).filter(
+    (h) => h.caratulaLetra.trim().toUpperCase() === letraNorm
+  );
+  const maxHistoricalHojaUt =
     caratula.ultimoEnsayoRegistrado === 0
       ? 0
-      : (obra?.hojasResumen || [])
-          .filter((h) => h.caratulaLetra.trim().toUpperCase() === letraNorm)
-          .reduce((acc, h) => Math.max(acc, h.utHasta || 0), 0);
+      : (minEvalUt > 0
+          ? matchingHojas.filter((h) => (h.utHasta || 0) < minEvalUt)
+          : matchingHojas
+        ).reduce((acc, h) => Math.max(acc, h.utHasta || 0), 0);
 
   const nextUltimo =
-    evaluated.length > 0 || maxHojaUt > 0
-      ? Math.max(maxEvalUt, maxHojaUt)
+    evaluated.length > 0 || maxHistoricalHojaUt > 0
+      ? Math.max(maxEvalUt, maxHistoricalHojaUt)
       : caratula.ultimoEnsayoRegistrado === 0
       ? 0
       : maxEvalUt;
@@ -1857,7 +1932,7 @@ const extractPage2CroquisImage = async (
   }
 
   if (rightPx <= leftPx + 40 || bottomPx <= topPx + 40) {
-    return canvas.toDataURL('image/png');
+    return canvasToCompactDataUrl(canvas);
   }
 
   // Refresh pixels after Palpador mask & auto-trim outer white padding
@@ -1899,7 +1974,7 @@ const extractPage2CroquisImage = async (
       tCtx.fillStyle = '#ffffff';
       tCtx.fillRect(0, 0, tw, th);
       tCtx.drawImage(canvas, tx, ty, tw, th, 0, 0, tw, th);
-      return trimmed.toDataURL('image/png');
+      return canvasToCompactDataUrl(trimmed);
     }
   }
 
@@ -1911,10 +1986,10 @@ const extractPage2CroquisImage = async (
     fCtx.fillStyle = '#ffffff';
     fCtx.fillRect(0, 0, cropW, cropH);
     fCtx.drawImage(canvas, leftPx, topPx, cropW, cropH, 0, 0, cropW, cropH);
-    return fallback.toDataURL('image/png');
+    return canvasToCompactDataUrl(fallback);
   }
 
-  return canvas.toDataURL('image/png');
+  return canvasToCompactDataUrl(canvas);
 };
 
 const inferCroquisPresetFromDesc = (

@@ -21,6 +21,7 @@ import {
   parsePiezasFromFile,
   parsePiezasFromText,
   readCroquisFileAsDataUrl,
+  reconcileCaratulaHojasResumen,
   sortPiezasForCaratula,
   syncCaratulaAfterPiezaControl,
   syncObraWithReportUpdate,
@@ -434,6 +435,26 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     }));
   };
 
+  const handleUpdateCaratulaAndReconcileHojas = (
+    obraId: string,
+    caratulaId: string,
+    patch: Partial<CaratulaConfig>
+  ) => {
+    updateObra(obraId, (o) => {
+      const nextCaratulas = o.caratulas.map((c) =>
+        c.id === caratulaId ? { ...c, ...patch } : c
+      );
+      const updatedCar = nextCaratulas.find((c) => c.id === caratulaId);
+      return {
+        ...o,
+        caratulas: nextCaratulas,
+        hojasResumen: updatedCar
+          ? reconcileCaratulaHojasResumen(o, updatedCar)
+          : o.hojasResumen,
+      };
+    });
+  };
+
   const handleDeleteCaratula = (obraId: string, caratulaId: string) => {
     updateObra(obraId, (o) => ({
       ...o,
@@ -579,7 +600,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       nextUltimo = maxEvalRemainingUt;
     }
 
-    handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
+    handleUpdateCaratulaAndReconcileHojas(selectedObra.id, selectedCaratula.id, {
       piezas: remaining,
       ultimoEnsayoRegistrado: nextUltimo,
     });
@@ -592,7 +613,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
   const handleClearAllPiezas = () => {
     if (!selectedObra || !selectedCaratula) return;
-    handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
+    handleUpdateCaratulaAndReconcileHojas(selectedObra.id, selectedCaratula.id, {
       piezas: [],
       ultimoEnsayoRegistrado: 0,
     });
@@ -616,7 +637,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       };
     });
     const evaluatedCount = evalCounter - startAt;
-    handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
+    handleUpdateCaratulaAndReconcileHojas(selectedObra.id, selectedCaratula.id, {
       piezas: renumbered,
       ultimoEnsayoRegistrado: evaluatedCount > 0 ? startAt + evaluatedCount - 1 : 0,
     });
@@ -646,14 +667,26 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
   const handleCommitPiezaUt = (piezaId: string) => {
     if (!selectedObra || !selectedCaratula) return;
-    const syncedCar = syncCaratulaAfterPiezaControl(
-      selectedCaratula,
-      piezaId,
-      selectedObra
-    );
-    handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
-      piezas: syncedCar.piezas,
-      ultimoEnsayoRegistrado: syncedCar.ultimoEnsayoRegistrado,
+    updateObra(selectedObra.id, (o) => {
+      const currentCar = o.caratulas.find((c) => c.id === selectedCaratula.id);
+      if (!currentCar) return o;
+      const syncedCar = syncCaratulaAfterPiezaControl(currentCar, piezaId, o);
+      const nextObra: ObraItem = {
+        ...o,
+        caratulas: o.caratulas.map((c) => (c.id === syncedCar.id ? syncedCar : c)),
+        hojasResumen: reconcileCaratulaHojasResumen(o, syncedCar),
+      };
+      const committedPieza = syncedCar.piezas.find((p) => p.id === piezaId);
+      if (committedPieza?.reportData && isPiezaEvaluada(committedPieza)) {
+        return syncObraWithReportUpdate(
+          nextObra,
+          syncedCar.id,
+          committedPieza.ensayoNumero,
+          committedPieza.reportData,
+          Boolean(committedPieza.reportData.resultadoEnsayo)
+        );
+      }
+      return nextObra;
     });
   };
 
@@ -1148,7 +1181,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
+                        handleUpdateCaratulaAndReconcileHojas(selectedObra.id, selectedCaratula.id, {
                           ultimoEnsayoRegistrado: 0,
                         });
                         onNotify('Próximo UT reiniciado a 1');
