@@ -36,6 +36,8 @@ import {
   Printer,
   ArrowLeft,
   ArrowRight,
+  Eye,
+  Columns,
 } from 'lucide-react';
 
 const STORAGE_KEY = 'cinter_end_ultrasonido_report_v3';
@@ -171,11 +173,19 @@ export default function App() {
   const [activePiezaId, setActivePiezaId] = useState<string | null>(null);
 
   const [appMode, setAppMode] = useState<MainAppMode>('obras');
+  const [lastReportSubMode, setLastReportSubMode] = useState<'cards' | 'preview' | 'split'>('cards');
   const [activeView, setActiveView] = useState<'both' | 'page1' | 'page2'>('both');
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showOriginalPdfModal, setShowOriginalPdfModal] = useState(false);
   const [isHojaResumenOpen, setIsHojaResumenOpen] = useState(false);
+
+  const handleSetAppMode = (mode: MainAppMode) => {
+    setAppMode(mode);
+    if (mode !== 'obras') {
+      setLastReportSubMode(mode);
+    }
+  };
 
   // Auto-save active report & obras to LocalStorage
   useEffect(() => {
@@ -393,7 +403,7 @@ export default function App() {
     setActivePiezaId(pieza.id);
     setIsHojaResumenOpen(false);
     setReport(built);
-    setAppMode(targetMode);
+    handleSetAppMode(targetMode);
     showToast(`Planilla abierta: ${pieza.identificacion} (Carátula ${caratula.letra})`);
   };
 
@@ -418,6 +428,69 @@ export default function App() {
     window.print();
   };
 
+  const handleExportFullBackup = () => {
+    const payload = {
+      version: 1,
+      type: 'CINTER_FULL_BACKUP',
+      exportedAt: new Date().toISOString(),
+      obras,
+      activeReport: report,
+    };
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `CINTER_Respaldo_Obras_${dateStamp}.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    showToast(`Respaldo completo descargado (${obras.length} obra${obras.length === 1 ? '' : 's'})`);
+  };
+
+  const handleImportFullBackup = (fileContent: string) => {
+    try {
+      const parsed = JSON.parse(fileContent);
+      if (parsed && Array.isArray(parsed.obras)) {
+        setObras(parsed.obras);
+        setSelectedObraId(null);
+        setSelectedCaratulaId(null);
+        setActivePiezaId(null);
+        if (parsed.activeReport) {
+          setReport(ensureCorrelativeFallas(parsed.activeReport));
+        }
+        handleSetAppMode('obras');
+        showToast(
+          `Respaldo restaurado: ${parsed.obras.length} obra${
+            parsed.obras.length === 1 ? '' : 's'
+          } cargada${parsed.obras.length === 1 ? '' : 's'}`
+        );
+        return;
+      }
+      if (Array.isArray(parsed)) {
+        setObras(parsed);
+        setSelectedObraId(null);
+        setSelectedCaratulaId(null);
+        setActivePiezaId(null);
+        handleSetAppMode('obras');
+        showToast(`Respaldo restaurado: ${parsed.length} obras`);
+        return;
+      }
+      if (parsed && typeof parsed === 'object' && 'identificacionPieza' in parsed) {
+        setReport(ensureCorrelativeFallas(parsed as ReportData));
+        handleSetAppMode('cards');
+        showToast('Se cargó un informe individual desde el archivo seleccionado');
+        return;
+      }
+      showToast('El archivo JSON no corresponde a un respaldo válido de obras');
+    } catch {
+      showToast('No se pudo leer el archivo de respaldo JSON');
+    }
+  };
+
   const handleExportJson = () => {
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(report, null, 2));
     const downloadAnchor = document.createElement('a');
@@ -434,6 +507,7 @@ export default function App() {
 
   const handleImportJson = (importedData: ReportData) => {
     setReport(ensureCorrelativeFallas(importedData));
+    handleSetAppMode('cards');
     showToast('Reporte importado correctamente');
   };
 
@@ -461,13 +535,41 @@ export default function App() {
     showToast('Croquis cargado correctamente en la Página 2');
   };
 
+  const activePiezaCtx = activePiezaId
+    ? (() => {
+        const ctxObra = obras.find((o) =>
+          o.caratulas.some((c) => c.piezas.some((p) => p.id === activePiezaId))
+        );
+        const ctxCaratula = ctxObra?.caratulas.find((c) =>
+          c.piezas.some((p) => p.id === activePiezaId)
+        );
+        const ctxPiezaIndex =
+          ctxCaratula?.piezas.findIndex((p) => p.id === activePiezaId) ?? -1;
+        const ctxPieza =
+          ctxCaratula && ctxPiezaIndex >= 0
+            ? ctxCaratula.piezas[ctxPiezaIndex]
+            : undefined;
+        return ctxObra && ctxCaratula && ctxPieza
+          ? { ctxObra, ctxCaratula, ctxPiezaIndex, ctxPieza }
+          : null;
+      })()
+    : null;
+
+  const activePiezaLabel = activePiezaCtx
+    ? activePiezaCtx.ctxPieza.identificacion
+    : report.identificacionPieza || undefined;
+
   return (
     <div className="min-h-screen bg-slate-200/90 print:bg-white print:min-h-0 flex flex-col font-sans selection:bg-blue-200">
       {/* Top Main Navigation Bar */}
       <Toolbar
         appMode={appMode}
-        setAppMode={setAppMode}
+        setAppMode={handleSetAppMode}
+        lastReportSubMode={lastReportSubMode}
+        activePiezaLabel={activePiezaLabel}
         onPrint={handlePrint}
+        onExportFullBackup={handleExportFullBackup}
+        onImportFullBackup={handleImportFullBackup}
         onExportJson={handleExportJson}
         onImportJson={handleImportJson}
         onOpenPdfComparison={() => setShowOriginalPdfModal(true)}
@@ -484,72 +586,201 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl mx-auto w-full p-4 md:p-6 print:p-0 print:m-0 print:max-w-none print:w-full print:block flex flex-col items-center">
-        {/* Active Obra / Carátula / Pieza Context Bar when inside Report Modes */}
-        {appMode !== 'obras' && activePiezaId && (() => {
-          const ctxObra = obras.find((o) =>
-            o.caratulas.some((c) => c.piezas.some((p) => p.id === activePiezaId))
-          );
-          const ctxCaratula = ctxObra?.caratulas.find((c) =>
-            c.piezas.some((p) => p.id === activePiezaId)
-          );
-          const ctxPiezaIndex =
-            ctxCaratula?.piezas.findIndex((p) => p.id === activePiezaId) ?? -1;
-          const ctxPieza =
-            ctxCaratula && ctxPiezaIndex >= 0
-              ? ctxCaratula.piezas[ctxPiezaIndex]
-              : undefined;
-          const nextPieza =
-            ctxCaratula && ctxPiezaIndex >= 0
-              ? ctxCaratula.piezas[ctxPiezaIndex + 1]
+        {/* Active Report Navigation, Sub-mode Switcher & Continuous Piece Flow Bar */}
+        {appMode !== 'obras' && (() => {
+          const prevPieza =
+            activePiezaCtx && activePiezaCtx.ctxPiezaIndex > 0
+              ? activePiezaCtx.ctxCaratula.piezas[activePiezaCtx.ctxPiezaIndex - 1]
               : undefined;
 
-          if (!ctxObra || !ctxCaratula || !ctxPieza) return null;
+          const nextPendingPieza = activePiezaCtx
+            ? activePiezaCtx.ctxCaratula.piezas.find(
+                (p, idx) =>
+                  idx > activePiezaCtx.ctxPiezaIndex && !p.reportData?.resultadoEnsayo
+              ) ||
+              activePiezaCtx.ctxCaratula.piezas.find(
+                (p, idx) =>
+                  idx < activePiezaCtx.ctxPiezaIndex && !p.reportData?.resultadoEnsayo
+              )
+            : undefined;
+
+          const nextSequentialPieza =
+            activePiezaCtx && activePiezaCtx.ctxPiezaIndex >= 0
+              ? activePiezaCtx.ctxCaratula.piezas[activePiezaCtx.ctxPiezaIndex + 1]
+              : undefined;
+
+          const nextTargetPieza = nextPendingPieza || nextSequentialPieza;
+          const isNextPending = Boolean(nextPendingPieza);
+
+          const statusLabel = report.resultadoEnsayo || 'PENDIENTE';
+          const statusBadgeClass =
+            report.resultadoEnsayo === 'APROBADO'
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+              : report.resultadoEnsayo === 'RECHAZADO'
+              ? 'bg-red-50 text-red-800 border-red-300'
+              : report.resultadoEnsayo === 'CONDICIONAL'
+              ? 'bg-amber-50 text-amber-800 border-amber-300'
+              : 'bg-slate-100 text-slate-600 border-slate-300';
 
           return (
-            <div className="no-print w-full max-w-5xl mb-4 bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex flex-wrap items-center gap-2 text-slate-600">
-                <span className="font-bold text-slate-900">Obra: {ctxObra.nombre}</span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  Carátula {ctxCaratula.letra}: {ctxCaratula.titulo}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="font-semibold text-blue-700">
-                  Pieza: {ctxPieza.identificacion} (UT Nº {ctxPieza.ensayoNumero || '-'})
-                </span>
-              </div>
+            <div className="no-print w-full max-w-5xl mb-4 bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-xs space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                {/* Left: Breadcrumb + Live Status + Auto-saved */}
+                <div className="flex flex-wrap items-center gap-2 text-slate-600 min-w-0">
+                  {activePiezaCtx ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedObraId(activePiezaCtx.ctxObra.id);
+                          setSelectedCaratulaId(null);
+                          handleSetAppMode('obras');
+                        }}
+                        className="font-bold text-slate-900 hover:text-blue-700 hover:underline"
+                      >
+                        {activePiezaCtx.ctxObra.nombre}
+                      </button>
+                      <span aria-hidden="true">/</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedObraId(activePiezaCtx.ctxObra.id);
+                          setSelectedCaratulaId(activePiezaCtx.ctxCaratula.id);
+                          handleSetAppMode('obras');
+                        }}
+                        className="hover:text-blue-700 hover:underline font-medium"
+                      >
+                        Carátula {activePiezaCtx.ctxCaratula.letra}
+                      </button>
+                      <span aria-hidden="true">/</span>
+                      <span className="font-bold text-blue-700">
+                        {activePiezaCtx.ctxPieza.identificacion} (UT Nº{' '}
+                        {report.ensayoNumero || activePiezaCtx.ctxPieza.ensayoNumero || '-'})
+                      </span>
+                    </>
+                  ) : (
+                    <span className="font-bold text-slate-800">
+                      {report.obra || 'Obra'} · {report.identificacionPieza || 'Planilla libre'} (UT Nº{' '}
+                      {report.ensayoNumero || '-'})
+                    </span>
+                  )}
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedObraId(ctxObra.id);
-                    setSelectedCaratulaId(ctxCaratula.id);
-                    setAppMode('obras');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Lista de Piezas</span>
-                </button>
-                {nextPieza && (
+                  <span
+                    className={`px-2 py-0.5 rounded border text-[10.5px] font-bold uppercase ${statusBadgeClass}`}
+                  >
+                    {statusLabel}
+                  </span>
+
+                  <span className="hidden sm:inline-flex items-center gap-1 text-[10.5px] text-emerald-700 font-medium">
+                    <CheckCircle className="w-3 h-3" />
+                    <span>Guardado automático</span>
+                  </span>
+                </div>
+
+                {/* Right: Sub-mode switcher (Tarjetas | Vista Previa | Dividida) */}
+                <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px]">
                   <button
                     type="button"
-                    onClick={() =>
-                      handleOpenPieza(
-                        ctxObra,
-                        ctxCaratula,
-                        nextPieza,
-                        appMode === 'preview' ? 'preview' : 'cards'
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold whitespace-nowrap"
+                    onClick={() => handleSetAppMode('cards')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold transition-all ${
+                      appMode === 'cards'
+                        ? 'bg-white text-blue-700 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
                   >
-                    <span>Siguiente: {nextPieza.identificacion}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <LayoutGrid className="w-3 h-3" />
+                    <span>Tarjetas</span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => handleSetAppMode('preview')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold transition-all ${
+                      appMode === 'preview'
+                        ? 'bg-white text-blue-700 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Eye className="w-3 h-3" />
+                    <span>Vista A4</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetAppMode('split')}
+                    className={`hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold transition-all ${
+                      appMode === 'split'
+                        ? 'bg-white text-blue-700 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Columns className="w-3 h-3" />
+                    <span>Dividida</span>
+                  </button>
+                </div>
               </div>
+
+              {/* Continuous Piece Navigation Row */}
+              {activePiezaCtx && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedObraId(activePiezaCtx.ctxObra.id);
+                      setSelectedCaratulaId(activePiezaCtx.ctxCaratula.id);
+                      handleSetAppMode('obras');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Volver a Lista de Piezas</span>
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!prevPieza}
+                      onClick={() =>
+                        prevPieza &&
+                        handleOpenPieza(
+                          activePiezaCtx.ctxObra,
+                          activePiezaCtx.ctxCaratula,
+                          prevPieza,
+                          appMode === 'preview' ? 'preview' : 'cards'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold whitespace-nowrap"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Anterior</span>
+                    </button>
+
+                    {nextTargetPieza && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOpenPieza(
+                            activePiezaCtx.ctxObra,
+                            activePiezaCtx.ctxCaratula,
+                            nextTargetPieza,
+                            appMode === 'preview' ? 'preview' : 'cards'
+                          )
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap text-white ${
+                          isNextPending
+                            ? 'bg-blue-600 hover:bg-blue-700'
+                            : 'bg-slate-900 hover:bg-slate-800'
+                        }`}
+                      >
+                        <span>
+                          {isNextPending
+                            ? `Siguiente pendiente: ${nextTargetPieza.identificacion}`
+                            : `Siguiente: ${nextTargetPieza.identificacion}`}
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           );
         })()}
@@ -579,7 +810,7 @@ export default function App() {
               data={report}
               onChange={updateReport}
               onOpenSignature={() => setIsSignatureModalOpen(true)}
-              onGoToPreview={() => setAppMode('preview')}
+              onGoToPreview={() => handleSetAppMode('preview')}
               onPrint={handlePrint}
             />
           </div>
@@ -593,7 +824,7 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setAppMode('cards')}
+                  onClick={() => handleSetAppMode('cards')}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors"
                 >
                   <LayoutGrid className="w-3.5 h-3.5 text-blue-600" />
@@ -681,7 +912,7 @@ export default function App() {
                 data={report}
                 onChange={updateReport}
                 onOpenSignature={() => setIsSignatureModalOpen(true)}
-                onGoToPreview={() => setAppMode('preview')}
+                onGoToPreview={() => handleSetAppMode('preview')}
                 onPrint={handlePrint}
               />
             </div>

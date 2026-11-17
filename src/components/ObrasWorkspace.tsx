@@ -140,7 +140,11 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [piezaSearch, setPiezaSearch] = useState('');
+  const [piezaStatusFilter, setPiezaStatusFilter] = useState<
+    'TODAS' | 'PENDIENTE' | 'APROBADO' | 'ATENCION'
+  >('TODAS');
   const [confirmDeleteObraId, setConfirmDeleteObraId] = useState<string | null>(null);
+  const [confirmClearPiezas, setConfirmClearPiezas] = useState(false);
   const [isImportingPdfs, setIsImportingPdfs] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -550,10 +554,84 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
   const handleDeletePieza = (piezaId: string) => {
     if (!selectedObra || !selectedCaratula) return;
+    const deleted = selectedCaratula.piezas.find((p) => p.id === piezaId);
+    const remaining = selectedCaratula.piezas.filter((p) => p.id !== piezaId);
+    const maxRemainingUt = remaining
+      .map((p) => parseInt(p.ensayoNumero, 10))
+      .filter((n) => !isNaN(n))
+      .reduce((acc, n) => Math.max(acc, n), 0);
+    const deletedUt = parseInt(deleted?.ensayoNumero || '', 10);
+    const currentLast = selectedCaratula.ultimoEnsayoRegistrado ?? 0;
+
+    let nextUltimo: number | undefined = selectedCaratula.ultimoEnsayoRegistrado;
+    if (remaining.length === 0) {
+      nextUltimo = 0;
+    } else if (!isNaN(deletedUt) && deletedUt >= currentLast) {
+      nextUltimo = maxRemainingUt;
+    }
+
     handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
-      piezas: selectedCaratula.piezas.filter((p) => p.id !== piezaId),
+      piezas: remaining,
+      ultimoEnsayoRegistrado: nextUltimo,
     });
-    onNotify('Pieza eliminada de la lista');
+    onNotify(
+      remaining.length === 0
+        ? 'Pieza eliminada. La numeración UT volverá a iniciar en 1.'
+        : 'Pieza eliminada de la lista'
+    );
+  };
+
+  const handleClearAllPiezas = () => {
+    if (!selectedObra || !selectedCaratula) return;
+    handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
+      piezas: [],
+      ultimoEnsayoRegistrado: 0,
+    });
+    setConfirmClearPiezas(false);
+    onNotify('Lista de piezas vaciada. La numeración UT iniciará en 1.');
+  };
+
+  const handleRenumberPiezasFrom = (startAt = 1) => {
+    if (!selectedObra || !selectedCaratula || selectedCaratula.piezas.length === 0) return;
+    const renumbered = selectedCaratula.piezas.map((p, idx) => {
+      const nextUt = String(startAt + idx);
+      return {
+        ...p,
+        ensayoNumero: nextUt,
+        reportData: p.reportData
+          ? { ...p.reportData, ensayoNumero: nextUt }
+          : undefined,
+      };
+    });
+    handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
+      piezas: renumbered,
+      ultimoEnsayoRegistrado: startAt + renumbered.length - 1,
+    });
+    onNotify(
+      `Numeración UT actualizada desde ${startAt} hasta ${startAt + renumbered.length - 1}`
+    );
+  };
+
+  const handleUpdatePiezaUt = (piezaId: string, rawUt: string) => {
+    if (!selectedObra || !selectedCaratula) return;
+    const nextPiezas = selectedCaratula.piezas.map((p) => {
+      if (p.id !== piezaId) return p;
+      return {
+        ...p,
+        ensayoNumero: rawUt,
+        reportData: p.reportData
+          ? { ...p.reportData, ensayoNumero: rawUt }
+          : undefined,
+      };
+    });
+    const maxUt = nextPiezas
+      .map((p) => parseInt(p.ensayoNumero, 10))
+      .filter((n) => !isNaN(n))
+      .reduce((acc, n) => Math.max(acc, n), 0);
+    handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
+      piezas: nextPiezas,
+      ultimoEnsayoRegistrado: maxUt,
+    });
   };
 
   const handleUpdateHojaResumen = (
@@ -646,19 +724,39 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   // NIVEL 3: LISTA DE PIEZAS DE UNA CARÁTULA
   // ============================================================================
   if (selectedObra && selectedCaratula) {
+    const approvedCount = selectedCaratula.piezas.filter(
+      (p) => p.reportData?.resultadoEnsayo === 'APROBADO'
+    ).length;
+    const attentionCount = selectedCaratula.piezas.filter(
+      (p) =>
+        p.reportData?.resultadoEnsayo === 'RECHAZADO' ||
+        p.reportData?.resultadoEnsayo === 'CONDICIONAL'
+    ).length;
+    const pendingCount = selectedCaratula.piezas.filter(
+      (p) => !p.reportData?.resultadoEnsayo
+    ).length;
+
     const filteredPiezas = selectedCaratula.piezas.filter((p) => {
+      const dict = p.reportData?.resultadoEnsayo || '';
+      if (piezaStatusFilter === 'PENDIENTE' && dict !== '') return false;
+      if (piezaStatusFilter === 'APROBADO' && dict !== 'APROBADO') return false;
+      if (
+        piezaStatusFilter === 'ATENCION' &&
+        dict !== 'RECHAZADO' &&
+        dict !== 'CONDICIONAL'
+      ) {
+        return false;
+      }
+
       if (!piezaSearch.trim()) return true;
       const q = piezaSearch.toLowerCase();
       return (
         p.identificacion.toLowerCase().includes(q) ||
         p.descripcion.toLowerCase().includes(q) ||
-        p.ensayoNumero.toLowerCase().includes(q)
+        p.ensayoNumero.toLowerCase().includes(q) ||
+        (p.reportData?.soldadorCuno || p.soldadorCuno || '').toLowerCase().includes(q)
       );
     });
-
-    const approvedCount = selectedCaratula.piezas.filter(
-      (p) => p.reportData?.resultadoEnsayo === 'APROBADO'
-    ).length;
 
     return (
       <div className="w-full max-w-6xl mx-auto space-y-5 pb-12">
@@ -902,28 +1000,141 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         {/* Pieces Table */}
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <div className="relative w-full sm:w-72">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={piezaSearch}
-                onChange={(e) => setPiezaSearch(e.target.value)}
-                placeholder="Buscar pieza o UT Nº..."
-                className="w-full pl-9 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
+            <div className="flex flex-wrap items-center gap-3 flex-1">
+              <div className="relative w-full sm:w-64">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={piezaSearch}
+                  onChange={(e) => setPiezaSearch(e.target.value)}
+                  placeholder="Buscar pieza, UT Nº o soldador..."
+                  className="w-full pl-9 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg text-[11px]">
+                {(
+                  [
+                    {
+                      key: 'TODAS',
+                      label: `Todas (${selectedCaratula.piezas.length})`,
+                    },
+                    {
+                      key: 'PENDIENTE',
+                      label: `Pendientes (${pendingCount})`,
+                    },
+                    {
+                      key: 'APROBADO',
+                      label: `Aprobadas (${approvedCount})`,
+                    },
+                    {
+                      key: 'ATENCION',
+                      label: `Rechaz. / Condic. (${attentionCount})`,
+                    },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setPiezaStatusFilter(tab.key)}
+                    className={`px-2.5 py-1 rounded-md font-semibold transition-colors whitespace-nowrap ${
+                      piezaStatusFilter === tab.key
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="text-xs text-slate-500">
-              Seleccione una pieza para abrir su Planilla Digital END Ultrasonido
-            </div>
+            {(() => {
+              const needsRenumberFrom1 =
+                selectedCaratula.piezas.length > 0 &&
+                selectedCaratula.piezas.some((p, i) => p.ensayoNumero !== String(i + 1));
+
+              return (
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedCaratula.piezas.length > 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleRenumberPiezasFrom(1)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap transition-colors ${
+                          needsRenumberFrom1
+                            ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                        }`}
+                        title="Reasignar UT Nº correlativos comenzando desde 1"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Renumerar UT desde 1</span>
+                      </button>
+
+                      {confirmClearPiezas ? (
+                        <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1 text-[11px]">
+                          <span className="font-semibold text-red-700">¿Vaciar todo?</span>
+                          <button
+                            type="button"
+                            onClick={handleClearAllPiezas}
+                            className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white font-bold"
+                          >
+                            Sí, vaciar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearPiezas(false)}
+                            className="px-2 py-0.5 rounded bg-white border border-slate-300 text-slate-700 font-semibold"
+                          >
+                            No
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearPiezas(true)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-red-50 hover:text-red-700 hover:border-red-300 text-slate-600 text-[11px] font-semibold whitespace-nowrap"
+                          title="Eliminar todas las piezas de esta carátula y reiniciar UT en 1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Vaciar lista</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (selectedCaratula.ultimoEnsayoRegistrado || 0) > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
+                          ultimoEnsayoRegistrado: 0,
+                        });
+                        onNotify('Próximo UT reiniciado a 1');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100 text-[11px] font-semibold whitespace-nowrap"
+                      title="Reiniciar el contador correlativo para que la próxima pieza sea UT Nº 1"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>
+                        Próximo UT: {getNextUtNumber(selectedCaratula)} (Reiniciar a 1)
+                      </span>
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })()}
           </div>
 
           {filteredPiezas.length === 0 ? (
             <div className="p-10 text-center space-y-2">
               <p className="text-sm font-semibold text-slate-700">
-                No hay piezas cargadas en Carátula {selectedCaratula.letra}
+                {selectedCaratula.piezas.length === 0
+                  ? `No hay piezas cargadas en Carátula ${selectedCaratula.letra}`
+                  : 'No hay piezas que coincidan con el filtro seleccionado'}
               </p>
               <p className="text-xs text-slate-500">
-                Agregue una pieza manualmente arriba o importe un archivo Excel / CSV / TXT.
+                {selectedCaratula.piezas.length === 0
+                  ? 'Agregue una pieza manualmente arriba o importe planillas PDF / Excel / CSV.'
+                  : 'Pruebe limpiando el buscador o seleccionando "Todas".'}
               </p>
             </div>
           ) : (
@@ -931,17 +1142,21 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                    <th className="py-2.5 px-4 w-24">UT Nº</th>
+                    <th className="py-2.5 px-4 w-20">UT Nº</th>
                     <th className="py-2.5 px-4">Identificación</th>
                     <th className="py-2.5 px-4">Descripción</th>
                     <th className="py-2.5 px-4">Soldador</th>
                     <th className="py-2.5 px-4">Dictamen</th>
+                    <th className="py-2.5 px-4">Fechas</th>
                     <th className="py-2.5 px-4 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredPiezas.map((pieza) => {
                     const dictamen = pieza.reportData?.resultadoEnsayo || '';
+                    const fechaEval = pieza.reportData?.fechaEvaluacion || '';
+                    const fechaRep =
+                      pieza.reportData?.fechaReparacion || pieza.fechaReparacion || '';
                     const isCurrent = activePiezaId === pieza.id;
 
                     return (
@@ -951,8 +1166,14 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                           isCurrent ? 'bg-blue-50/40' : ''
                         }`}
                       >
-                        <td className="py-3 px-4 font-mono font-bold text-slate-800 tabular-nums">
-                          {pieza.ensayoNumero || '-'}
+                        <td className="py-2.5 px-4">
+                          <input
+                            type="text"
+                            value={pieza.ensayoNumero}
+                            onChange={(e) => handleUpdatePiezaUt(pieza.id, e.target.value)}
+                            aria-label={`UT Nº para ${pieza.identificacion}`}
+                            className="w-14 text-center font-mono font-bold text-slate-800 border border-transparent hover:border-slate-300 focus:border-blue-500 focus:bg-white rounded px-1.5 py-1 bg-transparent focus:outline-none tabular-nums"
+                          />
                         </td>
                         <td className="py-3 px-4 font-bold text-slate-900">
                           {pieza.identificacion}
@@ -970,6 +1191,18 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                             <span className="text-amber-700">CONDICIONAL</span>
                           ) : (
                             <span className="text-slate-400">Pendiente</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-[11px] text-slate-600 whitespace-nowrap">
+                          {fechaEval ? (
+                            <div>Eval: {fechaEval}</div>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                          {fechaRep && (
+                            <div className="text-emerald-700 font-semibold">
+                              Rep: {fechaRep}
+                            </div>
                           )}
                         </td>
                         <td className="py-3 px-4">
@@ -1387,6 +1620,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                               type="button"
                               onClick={() => {
                                 setPiezaSearch('');
+                                setPiezaStatusFilter('TODAS');
                                 setSelectedCaratulaId(car.id);
                               }}
                               className="w-7 h-7 rounded bg-slate-900 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center justify-center"
@@ -1405,15 +1639,13 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                             <input
                               type="number"
                               min={0}
-                              value={car.ultimoEnsayoRegistrado ?? ''}
+                              value={car.ultimoEnsayoRegistrado ? car.ultimoEnsayoRegistrado : ''}
                               onChange={(e) => {
                                 const val = e.target.value.trim();
-                                const parsed = val ? parseInt(val, 10) : undefined;
+                                const parsed = val ? parseInt(val, 10) : 0;
                                 handleUpdateCaratula(selectedObra.id, car.id, {
                                   ultimoEnsayoRegistrado:
-                                    parsed !== undefined && !isNaN(parsed) && parsed > 0
-                                      ? parsed
-                                      : undefined,
+                                    !isNaN(parsed) && parsed > 0 ? parsed : 0,
                                 });
                               }}
                               placeholder="-"
@@ -1683,6 +1915,13 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                   const aprobadas = car.piezas.filter(
                     (p) => p.reportData?.resultadoEnsayo === 'APROBADO'
                   ).length;
+                  const evaluadas = car.piezas.filter(
+                    (p) => Boolean(p.reportData?.resultadoEnsayo)
+                  ).length;
+                  const pct =
+                    car.piezas.length > 0
+                      ? Math.round((evaluadas / car.piezas.length) * 100)
+                      : 0;
                   const nextUt = getNextUtNumber(car);
                   const ultimoReg = nextUt - 1;
 
@@ -1802,30 +2041,51 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                         </div>
                       </div>
 
-                      {/* Footer action */}
-                      <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                        <div className="text-xs text-slate-600 tabular-nums">
-                          <span className="font-bold text-slate-900">{car.piezas.length}</span> piezas
-                          <span className="mx-1.5">·</span>
-                          <span className="font-semibold text-emerald-700">{aprobadas}</span> aprobadas
-                          <span className="mx-1.5">·</span>
-                          <span title="Último ensayo registrado">
-                            Último UT:{' '}
-                            <strong className="font-mono text-slate-900">{ultimoReg}</strong>
-                          </span>
-                        </div>
+                      {/* Progress + Footer action */}
+                      <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                        {car.piezas.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+                              <span>
+                                Avance: <strong className="text-slate-800">{evaluadas}</strong> /{' '}
+                                {car.piezas.length} evaluadas
+                              </span>
+                              <span className="font-semibold text-slate-700">{pct}%</span>
+                            </div>
+                            <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-emerald-500 transition-all duration-300"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPiezaSearch('');
-                            setSelectedCaratulaId(car.id);
-                          }}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
-                        >
-                          <span>Lista de Piezas</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="text-xs text-slate-600 tabular-nums">
+                            <span className="font-bold text-slate-900">{car.piezas.length}</span> piezas
+                            <span className="mx-1.5">·</span>
+                            <span className="font-semibold text-emerald-700">{aprobadas}</span> aprobadas
+                            <span className="mx-1.5">·</span>
+                            <span title="Último ensayo registrado">
+                              Último UT:{' '}
+                              <strong className="font-mono text-slate-900">{ultimoReg}</strong>
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPiezaSearch('');
+                              setPiezaStatusFilter('TODAS');
+                              setSelectedCaratulaId(car.id);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                          >
+                            <span>Lista de Piezas</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1870,11 +2130,11 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
             type="button"
             disabled={isImportingPdfs}
             onClick={() => pdfGlobalInputRef.current?.click()}
-            className="inline-flex items-center gap-2 border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-60 text-blue-900 px-3.5 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 shadow-xs"
             title="Subir una o varias planillas PDF (RFA-09-52-01/07) para armar Obra, Carátula, Lista de Piezas y Croquis automáticamente"
           >
-            <FileUp className="w-4 h-4 text-blue-600" />
-            <span>{isImportingPdfs ? 'Leyendo PDFs...' : 'Importar Planillas PDF'}</span>
+            <FileUp className="w-4 h-4" />
+            <span>{isImportingPdfs ? 'Leyendo PDFs...' : '+ Importar Planillas PDF'}</span>
           </button>
           <input
             ref={pdfGlobalInputRef}
@@ -1888,11 +2148,11 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => obraFileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 px-3.5 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0"
             title="Importar estructura de Obra y Carátulas desde CSV o Excel"
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-            <span>Importar Obra (CSV/Excel)</span>
+            <span>CSV / Excel</span>
           </button>
           <input
             ref={obraFileInputRef}
@@ -1905,7 +2165,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setShowNewObraForm((v) => !v)}
-            className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>Nueva Obra</span>
@@ -2052,12 +2312,19 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 ? obra.caratulas.map((c) => c.letra).join(' - ')
                 : 'Sin carátulas';
             const totalPiezas = obra.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
+            const evaluadas = obra.caratulas.reduce(
+              (acc, c) =>
+                acc + c.piezas.filter((p) => Boolean(p.reportData?.resultadoEnsayo)).length,
+              0
+            );
             const aprobadas = obra.caratulas.reduce(
               (acc, c) =>
                 acc +
                 c.piezas.filter((p) => p.reportData?.resultadoEnsayo === 'APROBADO').length,
               0
             );
+            const avancePct =
+              totalPiezas > 0 ? Math.round((evaluadas / totalPiezas) * 100) : 0;
 
             return (
               <div
@@ -2113,11 +2380,19 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                       <span className="font-mono font-bold text-slate-900">{caratulasStr}</span>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="text-slate-500 font-medium">Piezas / Aprobadas:</span>
+                      <span className="text-slate-500 font-medium">Evaluadas / Total:</span>
                       <span className="font-mono font-semibold text-slate-700 tabular-nums">
-                        {totalPiezas} / {aprobadas}
+                        {evaluadas} / {totalPiezas} ({aprobadas} ok)
                       </span>
                     </div>
+                    {totalPiezas > 0 && (
+                      <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-500 transition-all duration-300"
+                          style={{ width: `${avancePct}%` }}
+                        />
+                      </div>
+                    )}
                     <div className="flex items-center justify-between">
                       <span className="text-slate-500 font-medium">Hojas Resumen:</span>
                       <span className="font-mono font-semibold text-slate-700 tabular-nums">

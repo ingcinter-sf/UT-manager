@@ -25,6 +25,8 @@ import {
   PenTool,
   CheckCircle2,
   Wrench,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 
 interface CardsEditorProps {
@@ -169,10 +171,37 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const [minVisibleRows, setMinVisibleRows] = useState(0);
+  const [isHeaderExpanded, setIsHeaderExpanded] = useState(
+    () => !(data.obra.trim() && data.identificacionPieza.trim())
+  );
 
   useEffect(() => {
     setMinVisibleRows(0);
   }, [data.identificacionPieza, data.ensayoNumero]);
+
+  const missingChecklist: Array<{ id: string; label: string; expandHeader?: boolean }> = [];
+  if (!data.ensayoNumero.trim()) {
+    missingChecklist.push({ id: 'card-header', label: 'UT Nº', expandHeader: true });
+  }
+  if (!data.instrumento) {
+    missingChecklist.push({ id: 'card-instrumento', label: 'Equipo (USM100 / USM36)' });
+  }
+  if (!data.soldadorCuno.trim()) {
+    missingChecklist.push({ id: 'card-soldador', label: 'Soldador (cuño)' });
+  }
+  if (!data.resultadoEnsayo) {
+    missingChecklist.push({ id: 'card-dictamen', label: 'Resultado del Ensayo' });
+  }
+  if (!data.fechaEvaluacion.trim()) {
+    missingChecklist.push({ id: 'card-dictamen', label: 'Fecha de Evaluación' });
+  }
+
+  const jumpToCard = (id: string, expandHeader?: boolean) => {
+    if (expandHeader) setIsHeaderExpanded(true);
+    setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 30);
+  };
 
   const allZoneLetters: DetailLetter[] = ['A', 'B', 'C', 'D'];
   const lugarOptions = getActiveDetailLetters(data);
@@ -502,116 +531,161 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
 
       {/* Grid of Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* TARJETA 1: OBRA, PIEZA Y DOCUMENTO */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col">
-          <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
+        {/* TARJETA 1: OBRA, PIEZA Y DOCUMENTO (Colapsable cuando ya está cargada) */}
+        <div
+          id="card-header"
+          className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col md:col-span-2"
+        >
+          <div className="bg-slate-50 border-b border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-bold shrink-0">
                 <Building2 className="w-4 h-4" />
               </div>
-              <div>
-                <h3 className="font-bold text-sm text-slate-900">1. Obra, Pieza y Encabezado</h3>
-                <p className="text-[11px] text-slate-500">Datos generales y código de planilla</p>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-bold text-sm text-slate-900">
+                    1. Obra, Pieza y Encabezado
+                  </h3>
+                  <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                    UT Nº {data.ensayoNumero || '-'}
+                  </span>
+                </div>
+                {!isHeaderExpanded && (
+                  <p className="text-xs text-slate-600 truncate mt-0.5">
+                    <span className="font-bold text-slate-800">{data.obra || 'Sin obra'}</span>
+                    {' · '}Carátula <span className="font-bold">{data.caratula || '-'}</span>
+                    {data.lote ? ` · Lote ${data.lote}` : ''}
+                    {' · '}
+                    <span className="font-bold text-slate-800">
+                      {data.identificacionPieza || 'Sin pieza'}
+                    </span>
+                    {data.descripcionPieza ? ` (${data.descripcionPieza})` : ''}
+                    {' · '}
+                    <span className="font-mono text-[11px] text-slate-500">{data.codigoDoc}</span>
+                  </p>
+                )}
               </div>
             </div>
-            <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-              UT Nº {data.ensayoNumero || '-'}
-            </span>
+
+            <button
+              type="button"
+              onClick={() => setIsHeaderExpanded((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold shrink-0"
+            >
+              {isHeaderExpanded ? (
+                <>
+                  <ChevronUp className="w-3.5 h-3.5" />
+                  <span>Compactar encabezado</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                  <span>Editar encabezado</span>
+                </>
+              )}
+            </button>
           </div>
 
-          <div className="p-5 space-y-3.5 flex-1 text-xs">
-            <div className="grid grid-cols-12 gap-3">
-              <div className="col-span-6">
-                <label className="block font-semibold text-slate-700 mb-1">Nombre de Obra</label>
-                <input
-                  type="text"
-                  value={data.obra}
-                  onChange={(e) => onChange({ obra: e.target.value })}
-                  placeholder="Ej. PAE"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 uppercase focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
+          {isHeaderExpanded && (
+            <div className="p-5 space-y-3.5 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                <div className="md:col-span-3">
+                  <label className="block font-semibold text-slate-700 mb-1">Nombre de Obra</label>
+                  <input
+                    type="text"
+                    value={data.obra}
+                    onChange={(e) => onChange({ obra: e.target.value })}
+                    placeholder="Ej. PAE"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 uppercase focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block font-semibold text-slate-700 mb-1">Carátula</label>
+                  <input
+                    type="text"
+                    value={data.caratula}
+                    onChange={(e) => onChange({ caratula: e.target.value })}
+                    placeholder="Ej. A"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 uppercase focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block font-semibold text-slate-700 mb-1">Nº Lote</label>
+                  <input
+                    type="text"
+                    value={data.lote || ''}
+                    onChange={(e) => onChange({ lote: e.target.value })}
+                    placeholder="Opcional"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block font-semibold text-slate-700 mb-1">Ensayo Nº</label>
+                  <input
+                    type="text"
+                    value={data.ensayoNumero}
+                    onChange={(e) => onChange({ ensayoNumero: e.target.value })}
+                    placeholder="1"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 font-extrabold text-blue-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Identificación de Pieza
+                  </label>
+                  <input
+                    type="text"
+                    value={data.identificacionPieza}
+                    onChange={(e) => onChange({ identificacionPieza: e.target.value })}
+                    placeholder="Ej. C41000/1"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
               </div>
-              <div className="col-span-3">
-                <label className="block font-semibold text-slate-700 mb-1">Carátula</label>
-                <input
-                  type="text"
-                  value={data.caratula}
-                  onChange={(e) => onChange({ caratula: e.target.value })}
-                  placeholder="Ej. A"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 uppercase focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-              </div>
-              <div className="col-span-3">
-                <label className="block font-semibold text-slate-700 mb-1">Nº Lote</label>
-                <input
-                  type="text"
-                  value={data.lote || ''}
-                  onChange={(e) => onChange({ lote: e.target.value })}
-                  placeholder="Opcional"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-              </div>
-            </div>
 
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Ensayo Nº</label>
-                <input
-                  type="text"
-                  value={data.ensayoNumero}
-                  onChange={(e) => onChange({ ensayoNumero: e.target.value })}
-                  placeholder="1"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 font-extrabold text-blue-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="block font-semibold text-slate-700 mb-1">Identificación de Pieza</label>
-                <input
-                  type="text"
-                  value={data.identificacionPieza}
-                  onChange={(e) => onChange({ identificacionPieza: e.target.value })}
-                  placeholder="Ej. C41000/1"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Descripción de Pieza</label>
-              <input
-                type="text"
-                value={data.descripcionPieza}
-                onChange={(e) => onChange({ descripcionPieza: e.target.value })}
-                placeholder="Ej. Columna Laminada"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 font-medium text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200">
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1 text-[11px]">Código Planilla</label>
-                <input
-                  type="text"
-                  value={data.codigoDoc}
-                  onChange={(e) => onChange({ codigoDoc: e.target.value })}
-                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono text-xs text-slate-700"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1 text-[11px]">Fecha Formato Planilla</label>
-                <input
-                  type="text"
-                  value={data.fechaFormatoPlanilla}
-                  onChange={(e) => onChange({ fechaFormatoPlanilla: e.target.value })}
-                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-700"
-                />
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-2 border-t border-slate-100">
+                <div className="md:col-span-6">
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Descripción de Pieza
+                  </label>
+                  <input
+                    type="text"
+                    value={data.descripcionPieza}
+                    onChange={(e) => onChange({ descripcionPieza: e.target.value })}
+                    placeholder="Ej. Columna Laminada"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-1.5 font-medium text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block font-semibold text-slate-600 mb-1">Código Planilla</label>
+                  <input
+                    type="text"
+                    value={data.codigoDoc}
+                    onChange={(e) => onChange({ codigoDoc: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono text-xs text-slate-700"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block font-semibold text-slate-600 mb-1">
+                    Fecha Formato Planilla
+                  </label>
+                  <input
+                    type="text"
+                    value={data.fechaFormatoPlanilla}
+                    onChange={(e) => onChange({ fechaFormatoPlanilla: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-700"
+                  />
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* TARJETA 2: INSTRUMENTO Y GANANCIAS CON CÁLCULO AUTOMÁTICO */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col">
+        <div
+          id="card-instrumento"
+          className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col"
+        >
           <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
@@ -814,7 +888,87 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
           </div>
         </div>
 
-        {/* TARJETA 3: RECTANGULITOS DE DETALLES A, B, C, D Y ESPESORES DE PÁG 2 */}
+        {/* TARJETA 3: SOLDADOR Y PROCESO DE SOLDADURA (al lado de Equipo/Ganancias) */}
+        <div
+          id="card-soldador"
+          className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col"
+        >
+          <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center font-bold">
+                <Flame className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="font-bold text-sm text-slate-900">3. Soldador y Condiciones</h3>
+                <p className="text-[11px] text-slate-500">Datos de trazabilidad del cordón</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-5 space-y-4 flex-1 text-xs">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Soldador (cuño)</label>
+              <input
+                type="text"
+                value={data.soldadorCuno}
+                onChange={(e) => onChange({ soldadorCuno: e.target.value })}
+                placeholder="Ej. SANDOVAL (23)"
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 uppercase focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Operador máquina soldadora automática de arco sumergido
+              </label>
+              <input
+                type="text"
+                value={data.operadorMSRSA}
+                onChange={(e) => onChange({ operadorMSRSA: e.target.value })}
+                placeholder="no aplicable"
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
+              <div>
+                <span className="font-semibold text-slate-800 block">Cordones de soldadura con PC</span>
+                <span className="text-[11px] text-slate-500">Penetración Completa</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onChange({ cordonesSoldaduraPC: !data.cordonesSoldaduraPC })}
+                className={`px-3 py-1.5 rounded-lg font-bold text-xs transition-all ${
+                  data.cordonesSoldaduraPC
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'bg-slate-200 text-slate-600'
+                }`}
+              >
+                {data.cordonesSoldaduraPC ? 'SÍ [ X ]' : 'NO [ ]'}
+              </button>
+            </div>
+
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
+              <div>
+                <span className="font-semibold text-slate-800 block">Empalme a tope</span>
+                <span className="text-[11px] text-slate-500">Unión a tope evaluada</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onChange({ empalmeATope: !data.empalmeATope })}
+                className={`px-3 py-1.5 rounded-lg font-bold text-xs transition-all ${
+                  data.empalmeATope
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'bg-slate-200 text-slate-600'
+                }`}
+              >
+                {data.empalmeATope ? 'SÍ [ X ]' : 'NO [ ]'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* TARJETA 4: RECTANGULITOS DE DETALLES A, B, C, D Y ESPESORES DE PÁG 2 */}
         <div className="bg-white rounded-2xl border-2 border-indigo-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col md:col-span-2">
           <div className="bg-indigo-50/70 border-b border-indigo-200 p-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
@@ -823,7 +977,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
               </div>
               <div>
                 <h3 className="font-bold text-sm text-slate-900">
-                  3. Croquis y Rectangulitos de Inspección ({lugarOptions.join(', ')})
+                  4. Croquis y Rectangulitos de Inspección ({lugarOptions.join(', ')})
                 </h3>
                 <p className="text-[11px] text-slate-600">
                   Espesores, longitud de soldadura y opción de eliminar zonas no ensayadas (Página 2)
@@ -1010,85 +1164,8 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
           </div>
         </div>
 
-        {/* TARJETA 4: SOLDADOR Y PROCESO DE SOLDADURA */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col">
-          <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center font-bold">
-                <Flame className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="font-bold text-sm text-slate-900">4. Soldador y Condiciones</h3>
-                <p className="text-[11px] text-slate-500">Datos de trazabilidad del cordón</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="p-5 space-y-4 flex-1 text-xs">
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Soldador (cuño)</label>
-              <input
-                type="text"
-                value={data.soldadorCuno}
-                onChange={(e) => onChange({ soldadorCuno: e.target.value })}
-                placeholder="Ej. SANDOVAL (23)"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 uppercase focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Operador máquina soldadora automática de arco sumergido
-              </label>
-              <input
-                type="text"
-                value={data.operadorMSRSA}
-                onChange={(e) => onChange({ operadorMSRSA: e.target.value })}
-                placeholder="no aplicable"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
-            </div>
-
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-              <div>
-                <span className="font-semibold text-slate-800 block">Cordones de soldadura con PC</span>
-                <span className="text-[11px] text-slate-500">Penetración Completa</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => onChange({ cordonesSoldaduraPC: !data.cordonesSoldaduraPC })}
-                className={`px-3 py-1.5 rounded-lg font-bold text-xs transition-all ${
-                  data.cordonesSoldaduraPC
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-slate-200 text-slate-600'
-                }`}
-              >
-                {data.cordonesSoldaduraPC ? 'SÍ [ X ]' : 'NO [ ]'}
-              </button>
-            </div>
-
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-              <div>
-                <span className="font-semibold text-slate-800 block">Empalme a tope</span>
-                <span className="text-[11px] text-slate-500">Unión a tope evaluada</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => onChange({ empalmeATope: !data.empalmeATope })}
-                className={`px-3 py-1.5 rounded-lg font-bold text-xs transition-all ${
-                  data.empalmeATope
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-slate-200 text-slate-600'
-                }`}
-              >
-                {data.empalmeATope ? 'SÍ [ X ]' : 'NO [ ]'}
-              </button>
-            </div>
-          </div>
-        </div>
-
         {/* TARJETA 5: TABLA DE FALLAS Y OBSERVACIONES */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col md:col-span-2">
           <div className="bg-slate-50 border-b border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-red-100 text-red-700 flex items-center justify-center font-bold">
@@ -1441,7 +1518,10 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         </div>
 
         {/* TARJETA 6: DICTAMEN FINAL, FECHAS, REVISIÓN Y RESPONSABLE */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col md:col-span-2">
+        <div
+          id="card-dictamen"
+          className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col md:col-span-2"
+        >
           <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
@@ -1596,12 +1676,45 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         </div>
       </div>
 
+      {/* Smart Pre-Print Checklist Banner */}
+      <div
+        className={`rounded-2xl border px-5 py-3.5 text-xs flex flex-wrap items-center justify-between gap-3 ${
+          missingChecklist.length === 0
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+            : 'bg-amber-50 border-amber-200 text-amber-900'
+        }`}
+      >
+        {missingChecklist.length === 0 ? (
+          <div className="flex items-center gap-2 font-semibold">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>Planilla completa: todos los datos clave de ensayo están cargados.</span>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-bold">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>Campos pendientes antes de cerrar:</span>
+            </span>
+            {missingChecklist.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => jumpToCard(item.id, item.expandHeader)}
+                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-semibold transition-colors"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Bottom CTA to see preview and generate PDF */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="font-bold text-slate-900 text-sm">¿Listo para emitir el informe?</div>
           <div className="text-xs text-slate-500">
-            Revise la vista previa oficial idéntica al modelo {data.codigoDoc} antes de imprimir o guardar en PDF.
+            Los cambios se guardan automáticamente en la hoja resumen de la obra. También podés verificar la vista previa o imprimir PDF.
           </div>
         </div>
         <div className="flex items-center gap-3">

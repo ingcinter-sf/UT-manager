@@ -1,14 +1,15 @@
-import React, { useRef, useState } from 'react';
-import { 
-  Printer, 
-  Download, 
-  Upload, 
-  Eye, 
-  LayoutGrid, 
-  Columns, 
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Printer,
+  Download,
+  Upload,
   FileText,
   ImagePlus,
-  FolderKanban
+  FolderKanban,
+  MoreVertical,
+  HardDriveDownload,
+  HardDriveUpload,
+  ClipboardEdit,
 } from 'lucide-react';
 import { ReportData } from '../types';
 import { readCroquisFileAsDataUrl } from '../utils';
@@ -18,7 +19,11 @@ export type MainAppMode = 'obras' | 'cards' | 'preview' | 'split';
 interface ToolbarProps {
   appMode: MainAppMode;
   setAppMode: (mode: MainAppMode) => void;
+  lastReportSubMode: 'cards' | 'preview' | 'split';
+  activePiezaLabel?: string;
   onPrint: () => void;
+  onExportFullBackup: () => void;
+  onImportFullBackup: (fileContent: string) => void;
   onExportJson: () => void;
   onImportJson: (data: ReportData) => void;
   onOpenPdfComparison: () => void;
@@ -28,15 +33,34 @@ interface ToolbarProps {
 export const Toolbar: React.FC<ToolbarProps> = ({
   appMode,
   setAppMode,
+  lastReportSubMode,
+  activePiezaLabel,
   onPrint,
+  onExportFullBackup,
+  onImportFullBackup,
   onExportJson,
   onImportJson,
   onOpenPdfComparison,
   onUploadCroquis,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
   const croquisInputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
   const [isUploadingCroquis, setIsUploadingCroquis] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [menuOpen]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -47,11 +71,25 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           const parsed = JSON.parse(event.target?.result as string);
           onImportJson(parsed);
         } catch (err) {
-          console.error("Error importando JSON", err);
+          console.error('Error importando JSON', err);
         }
       };
       reader.readAsText(file);
     }
+    e.target.value = '';
+  };
+
+  const handleBackupUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const content = (event.target?.result as string) || '';
+        if (content) onImportFullBackup(content);
+      };
+      reader.readAsText(file);
+    }
+    e.target.value = '';
   };
 
   const handleCroquisUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -71,10 +109,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     }
   };
 
+  const isEditingReport = appMode !== 'obras';
+
   return (
     <header className="no-print bg-slate-900 text-white shadow-md border-b border-slate-800 sticky top-0 z-40">
       <div className="max-w-7xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        {/* Brand & Document Name with New CINTER Logo */}
+        {/* Brand */}
         <div className="flex items-center gap-3">
           <div className="h-9 w-9 bg-white rounded-lg p-1 flex items-center justify-center shadow-sm">
             <img
@@ -87,91 +127,57 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <h1 className="font-bold text-sm text-slate-100 tracking-tight">
               CINTER • Oficina de END
             </h1>
-            <p className="text-[11px] text-slate-300 font-medium">
-              UT Manager
-            </p>
+            <p className="text-[11px] text-slate-300 font-medium">UT Manager</p>
           </div>
         </div>
 
-        {/* Center: Main Mode Switcher (Obras / Tarjetas / Vista Previa / Dividida) */}
+        {/* Center: 2 Primary Navigation Modes */}
         <div className="flex items-center bg-slate-800 p-0.5 rounded-xl border border-slate-700 text-xs shadow-inner">
           <button
             type="button"
             onClick={() => setAppMode('obras')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
               appMode === 'obras'
                 ? 'bg-blue-600 text-white shadow'
                 : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
             }`}
           >
             <FolderKanban className="w-3.5 h-3.5" />
-            <span>Obras</span>
+            <span>Obras y Control</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setAppMode('cards')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
-              appMode === 'cards'
+            onClick={() => setAppMode(lastReportSubMode)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
+              isEditingReport
                 ? 'bg-blue-600 text-white shadow'
                 : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
             }`}
           >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            <span>Tarjetas de Carga</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAppMode('preview')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
-              appMode === 'preview'
-                ? 'bg-blue-600 text-white shadow'
-                : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span>Vista Previa del Informe</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAppMode('split')}
-            className={`hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
-              appMode === 'split'
-                ? 'bg-blue-600 text-white shadow'
-                : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
-            }`}
-          >
-            <Columns className="w-3.5 h-3.5" />
-            <span>Vista Dividida</span>
+            <ClipboardEdit className="w-3.5 h-3.5" />
+            <span>
+              {activePiezaLabel ? `Informe: ${activePiezaLabel}` : 'Editor del Informe'}
+            </span>
           </button>
         </div>
 
         {/* Right Action Tools & Primary CTA */}
-        <div className="flex items-center gap-2 text-xs flex-wrap">
-          {/* Compare with original PDF & Upload new PDF/Image Croquis */}
-          <button
-            type="button"
-            onClick={onOpenPdfComparison}
-            title="Ver PDF escaneado original suministrado"
-            className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded border border-slate-700 inline-flex"
-          >
-            <FileText className="w-4 h-4 text-blue-400" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => croquisInputRef.current?.click()}
-            disabled={isUploadingCroquis}
-            title="Cargar PDF nuevo o imagen del croquis"
-            className="inline-flex items-center gap-1 px-2 py-1.5 text-emerald-300 hover:text-white hover:bg-slate-800 rounded border border-slate-700 text-[11px] font-semibold disabled:opacity-60"
-          >
-            <ImagePlus className="w-4 h-4 text-emerald-400" />
-            <span className="hidden xl:inline">
-              {isUploadingCroquis ? 'Cargando...' : 'Croquis PDF/Img'}
-            </span>
-          </button>
+        <div className="flex items-center gap-2 text-xs">
+          {isEditingReport && (
+            <button
+              type="button"
+              onClick={() => croquisInputRef.current?.click()}
+              disabled={isUploadingCroquis}
+              title="Cargar PDF nuevo o imagen del croquis"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-emerald-300 hover:text-white hover:bg-slate-800 rounded-lg border border-slate-700 text-[11px] font-semibold disabled:opacity-60"
+            >
+              <ImagePlus className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="hidden sm:inline">
+                {isUploadingCroquis ? 'Cargando...' : 'Croquis PDF/Img'}
+              </span>
+            </button>
+          )}
           <input
             ref={croquisInputRef}
             type="file"
@@ -180,23 +186,87 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             onChange={handleCroquisUpload}
           />
 
-          {/* JSON save/load */}
-          <button
-            type="button"
-            onClick={onExportJson}
-            title="Descargar datos en archivo JSON"
-            className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded border border-slate-700"
-          >
-            <Download className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            title="Importar datos desde archivo JSON"
-            className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded border border-slate-700"
-          >
-            <Upload className="w-4 h-4" />
-          </button>
+          {/* Secondary tools & Full Backup dropdown ("Más") */}
+          <div className="relative" ref={menuRef}>
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              title="Respaldo de obras y utilidades"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-slate-200 hover:text-white hover:bg-slate-800 rounded-lg border border-slate-700 text-xs font-semibold"
+            >
+              <MoreVertical className="w-3.5 h-3.5" />
+              <span>Más</span>
+            </button>
+
+            {menuOpen && (
+              <div className="absolute right-0 mt-2 w-64 bg-white text-slate-800 rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
+                <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Copia de Seguridad (Todas las Obras)
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onExportFullBackup();
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 font-semibold text-slate-800"
+                >
+                  <HardDriveDownload className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>Descargar respaldo completo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    backupInputRef.current?.click();
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 font-semibold text-slate-800"
+                >
+                  <HardDriveUpload className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Restaurar respaldo completo</span>
+                </button>
+
+                <div className="my-1 border-t border-slate-100" />
+                <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Informe Individual y Referencia
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onExportJson();
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 font-medium text-slate-700"
+                >
+                  <Download className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span>Exportar solo este informe (.json)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 font-medium text-slate-700"
+                >
+                  <Upload className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span>Importar informe individual (.json)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenPdfComparison();
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 font-medium text-slate-700"
+                >
+                  <FileText className="w-4 h-4 text-blue-500 shrink-0" />
+                  <span>Ver planilla modelo de referencia</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           <input
             ref={fileInputRef}
             type="file"
@@ -204,16 +274,24 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             className="hidden"
             onChange={handleFileUpload}
           />
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept=".json"
+            className="hidden"
+            onChange={handleBackupUpload}
+          />
 
-          {/* Print / Save to PDF Primary CTA */}
-          <button
-            type="button"
-            onClick={onPrint}
-            className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3.5 py-1.5 rounded-lg shadow transition-colors"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Imprimir / PDF</span>
-          </button>
+          {isEditingReport && (
+            <button
+              type="button"
+              onClick={onPrint}
+              className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3.5 py-1.5 rounded-lg shadow transition-colors whitespace-nowrap"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Imprimir / PDF</span>
+            </button>
+          )}
         </div>
       </div>
     </header>
