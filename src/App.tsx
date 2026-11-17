@@ -21,10 +21,14 @@ import {
   computeSumatoriaLongSold,
   formatRangoAplicado,
   getActiveDetailThicknesses,
+  getNextUtForCaratula,
   getSuggestedRangoFromEspesores,
   hasAnyDetailLongSold,
   hasEnsayoRowData,
+  isPiezaEvaluada,
+  isReportEvaluado,
   normalizeCorrelativeFallas,
+  syncCaratulaAfterPiezaControl,
   syncObraWithReportUpdate,
   syncSectorsFromTablaRegistro,
 } from './utils';
@@ -179,6 +183,7 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showOriginalPdfModal, setShowOriginalPdfModal] = useState(false);
   const [isHojaResumenOpen, setIsHojaResumenOpen] = useState(false);
+  const lastLoadedReportRef = React.useRef<ReportData | null>(null);
 
   const handleSetAppMode = (mode: MainAppMode) => {
     setAppMode(mode);
@@ -207,32 +212,54 @@ export default function App() {
   // Sync edits from active report back into the selected Pieza & Obra Control / Hojas Resumen
   useEffect(() => {
     if (!activePiezaId) return;
+    if (lastLoadedReportRef.current === report) return;
+
     setObras((prev) => {
       let changed = false;
       const nextObras = prev.map((obra) => {
         let matchedCaratulaId: string | null = null;
         let matchedUt = '';
 
-        const updatedCaratulas = obra.caratulas.map((car) => ({
-          ...car,
-          piezas: car.piezas.map((pieza) => {
-            if (pieza.id !== activePiezaId) return pieza;
-            matchedCaratulaId = car.id;
-            matchedUt = report.ensayoNumero || pieza.ensayoNumero;
-            if (pieza.reportData === report) return pieza;
-            changed = true;
-            return {
-              ...pieza,
-              identificacion: report.identificacionPieza || pieza.identificacion,
-              descripcion: report.descripcionPieza || pieza.descripcion,
-              ensayoNumero: matchedUt,
-              soldadorCuno: report.soldadorCuno || pieza.soldadorCuno,
-              lote: report.lote ?? pieza.lote,
-              fechaReparacion: report.fechaReparacion ?? pieza.fechaReparacion,
-              reportData: report,
-            };
-          }),
-        }));
+        const updatedCaratulas = obra.caratulas.map((car) => {
+          const targetPieza = car.piezas.find((p) => p.id === activePiezaId);
+          if (!targetPieza) return car;
+
+          matchedCaratulaId = car.id;
+          if (targetPieza.reportData === report) return car;
+
+          matchedUt = report.ensayoNumero || targetPieza.ensayoNumero;
+          changed = true;
+
+          const wasEvaluated = isPiezaEvaluada(targetPieza);
+          const nowEvaluated = isReportEvaluado(report);
+          const explicitUtChanged =
+            (report.ensayoNumero || '').trim() !==
+            (lastLoadedReportRef.current?.ensayoNumero || '').trim();
+
+          const updatedPieza: PiezaItem = {
+            ...targetPieza,
+            identificacion: report.identificacionPieza || targetPieza.identificacion,
+            descripcion: report.descripcionPieza || targetPieza.descripcion,
+            ensayoNumero:
+              nowEvaluated || wasEvaluated || explicitUtChanged
+                ? matchedUt
+                : targetPieza.ensayoNumero,
+            soldadorCuno: report.soldadorCuno || targetPieza.soldadorCuno,
+            lote: report.lote ?? targetPieza.lote,
+            fechaReparacion: report.fechaReparacion ?? targetPieza.fechaReparacion,
+            reportData: report,
+          };
+
+          const rawCar: CaratulaConfig = {
+            ...car,
+            piezas: car.piezas.map((p) => (p.id === activePiezaId ? updatedPieza : p)),
+          };
+
+          if (nowEvaluated || wasEvaluated || explicitUtChanged) {
+            return syncCaratulaAfterPiezaControl(rawCar, activePiezaId, obra);
+          }
+          return rawCar;
+        });
 
         if (!matchedCaratulaId) return obra;
 
@@ -370,41 +397,56 @@ export default function App() {
     pieza: PiezaItem,
     targetMode: 'cards' | 'preview'
   ) => {
-    const built = ensureCorrelativeFallas(
+    const alreadyEvaluated = isPiezaEvaluada(pieza);
+    const rawBuilt = ensureCorrelativeFallas(
       buildReportForPieza(obra, caratula, pieza, blankReport)
     );
-    setObras((prev) =>
-      prev.map((o) => {
-        if (o.id !== obra.id) return o;
-        const updatedObra: ObraItem = {
-          ...o,
-          caratulas: o.caratulas.map((c) =>
-            c.id !== caratula.id
-              ? c
-              : {
-                  ...c,
-                  piezas: c.piezas.map((p) =>
-                    p.id === pieza.id ? { ...p, reportData: built } : p
-                  ),
-                }
-          ),
+    const built: ReportData = alreadyEvaluated
+      ? rawBuilt
+      : {
+          ...rawBuilt,
+          ensayoNumero: String(getNextUtForCaratula(caratula, obra)),
         };
-        return syncObraWithReportUpdate(
-          updatedObra,
-          caratula.id,
-          built.ensayoNumero || pieza.ensayoNumero,
-          built,
-          Boolean(built.resultadoEnsayo || targetMode === 'preview')
-        );
-      })
-    );
+
+    lastLoadedReportRef.current = built;
+
+    if (alreadyEvaluated) {
+      setObras((prev) =>
+        prev.map((o) => {
+          if (o.id !== obra.id) return o;
+          const updatedObra: ObraItem = {
+            ...o,
+            caratulas: o.caratulas.map((c) =>
+              c.id !== caratula.id
+                ? c
+                : {
+                    ...c,
+                    piezas: c.piezas.map((p) =>
+                      p.id === pieza.id ? { ...p, reportData: built } : p
+                    ),
+                  }
+            ),
+          };
+          return syncObraWithReportUpdate(
+            updatedObra,
+            caratula.id,
+            built.ensayoNumero || pieza.ensayoNumero,
+            built,
+            Boolean(built.resultadoEnsayo)
+          );
+        })
+      );
+    }
+
     setSelectedObraId(obra.id);
     setSelectedCaratulaId(caratula.id);
     setActivePiezaId(pieza.id);
     setIsHojaResumenOpen(false);
     setReport(built);
     handleSetAppMode(targetMode);
-    showToast(`Planilla abierta: ${pieza.identificacion} (Carátula ${caratula.letra})`);
+    showToast(
+      `Planilla abierta: ${pieza.identificacion} (UT Nº ${built.ensayoNumero || '-'})`
+    );
   };
 
   const handlePrint = () => {
@@ -415,8 +457,24 @@ export default function App() {
             c.piezas.some((p) => p.id === activePiezaId)
           );
           if (!matchingCar) return obra;
+          const nextCaratulas = obra.caratulas.map((c) => {
+            if (c.id !== matchingCar.id) return c;
+            const rawCar: CaratulaConfig = {
+              ...c,
+              piezas: c.piezas.map((p) =>
+                p.id === activePiezaId
+                  ? {
+                      ...p,
+                      ensayoNumero: report.ensayoNumero || p.ensayoNumero,
+                      reportData: report,
+                    }
+                  : p
+              ),
+            };
+            return syncCaratulaAfterPiezaControl(rawCar, activePiezaId, obra);
+          });
           return syncObraWithReportUpdate(
-            obra,
+            { ...obra, caratulas: nextCaratulas },
             matchingCar.id,
             report.ensayoNumero,
             report,

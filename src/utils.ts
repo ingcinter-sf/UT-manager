@@ -512,14 +512,162 @@ export const formatMesRegistro = (fechaStr?: string): string => {
   return `${mm}-${yy}`;
 };
 
-export const getNextUtForCaratula = (caratula: CaratulaConfig): number => {
-  const maxPiezaUt = caratula.piezas
+export const isReportEvaluado = (r?: ReportData): boolean => {
+  if (!r) return false;
+  if (r.resultadoEnsayo) return true;
+  if ((r.fechaEvaluacion || '').trim()) return true;
+  if (
+    r.detalleAStatus === 'OK' ||
+    r.detalleAStatus === 'REPARAR' ||
+    r.detalleAStatus === 'REP_OK' ||
+    r.detalleBStatus === 'OK' ||
+    r.detalleBStatus === 'REPARAR' ||
+    r.detalleBStatus === 'REP_OK' ||
+    r.detalleCStatus === 'OK' ||
+    r.detalleCStatus === 'REPARAR' ||
+    r.detalleCStatus === 'REP_OK' ||
+    r.detalleDStatus === 'OK' ||
+    r.detalleDStatus === 'REPARAR' ||
+    r.detalleDStatus === 'REP_OK'
+  ) {
+    return true;
+  }
+  if (Array.isArray(r.tablaRegistro) && r.tablaRegistro.some(hasEnsayoRowData)) {
+    return true;
+  }
+  return false;
+};
+
+export const isPiezaEvaluada = (pieza: PiezaItem): boolean =>
+  isReportEvaluado(pieza.reportData);
+
+export const sortPiezasForCaratula = (piezas: PiezaItem[]): PiezaItem[] => {
+  return piezas
+    .map((p, idx) => ({ p, idx }))
+    .sort((a, b) => {
+      const aEval = isPiezaEvaluada(a.p);
+      const bEval = isPiezaEvaluada(b.p);
+      if (aEval !== bEval) return aEval ? -1 : 1;
+
+      if (aEval && bEval) {
+        const na = parseInt((a.p.ensayoNumero || '').trim(), 10);
+        const nb = parseInt((b.p.ensayoNumero || '').trim(), 10);
+        const aHasNum = !isNaN(na);
+        const bHasNum = !isNaN(nb);
+        if (aHasNum && bHasNum && na !== nb) return na - nb;
+        if (aHasNum !== bHasNum) return aHasNum ? -1 : 1;
+      }
+
+      return a.idx - b.idx;
+    })
+    .map((item) => item.p);
+};
+
+export const getNextUtForCaratula = (
+  caratula: CaratulaConfig,
+  obra?: ObraItem
+): number => {
+  const evaluatedPiezas = caratula.piezas.filter(isPiezaEvaluada);
+  const maxEvaluatedUt = evaluatedPiezas
     .map((p) => parseInt(p.ensayoNumero, 10))
     .filter((n) => !isNaN(n))
     .reduce((acc, n) => Math.max(acc, n), 0);
+
+  const letraNorm = caratula.letra.trim().toUpperCase();
+  const maxHojaUt =
+    caratula.ultimoEnsayoRegistrado === 0
+      ? 0
+      : (obra?.hojasResumen || [])
+          .filter((h) => h.caratulaLetra.trim().toUpperCase() === letraNorm)
+          .reduce((acc, h) => Math.max(acc, h.utHasta || 0), 0);
+
   const lastRegistered = Number(caratula.ultimoEnsayoRegistrado || 0);
-  const baseline = Math.max(isNaN(lastRegistered) ? 0 : lastRegistered, maxPiezaUt);
+  const isInflatedByPending =
+    caratula.piezas.length > 0 && evaluatedPiezas.length === 0 && maxHojaUt === 0;
+
+  const baseline = Math.max(
+    maxEvaluatedUt,
+    maxHojaUt,
+    isInflatedByPending || isNaN(lastRegistered) ? 0 : lastRegistered
+  );
   return baseline + 1;
+};
+
+export const syncCaratulaAfterPiezaControl = (
+  caratula: CaratulaConfig,
+  editedPiezaId: string | null,
+  obra?: ObraItem
+): CaratulaConfig => {
+  let workingPiezas = [...caratula.piezas];
+  const targetPieza = editedPiezaId
+    ? workingPiezas.find((p) => p.id === editedPiezaId)
+    : undefined;
+
+  // Ensure an evaluated piece always has a valid correlative UT Nº
+  if (targetPieza && isPiezaEvaluada(targetPieza) && !(targetPieza.ensayoNumero || '').trim()) {
+    const othersOnly: CaratulaConfig = {
+      ...caratula,
+      piezas: workingPiezas.filter((p) => p.id !== targetPieza.id),
+    };
+    const nextUt = String(getNextUtForCaratula(othersOnly, obra));
+    workingPiezas = workingPiezas.map((p) =>
+      p.id === targetPieza.id
+        ? {
+            ...p,
+            ensayoNumero: nextUt,
+            reportData: p.reportData ? { ...p.reportData, ensayoNumero: nextUt } : undefined,
+          }
+        : p
+    );
+  }
+
+  // Clear colliding provisional UT Nº on any un-evaluated pending pieces
+  const resolvedTarget = editedPiezaId
+    ? workingPiezas.find((p) => p.id === editedPiezaId)
+    : undefined;
+  const claimedUt = (resolvedTarget?.ensayoNumero || '').trim();
+
+  if (resolvedTarget && claimedUt) {
+    workingPiezas = workingPiezas.map((p) => {
+      if (p.id === resolvedTarget.id) return p;
+      if (!isPiezaEvaluada(p) && (p.ensayoNumero || '').trim() === claimedUt) {
+        return {
+          ...p,
+          ensayoNumero: '',
+          reportData: p.reportData ? { ...p.reportData, ensayoNumero: '' } : undefined,
+        };
+      }
+      return p;
+    });
+  }
+
+  const sortedPiezas = sortPiezasForCaratula(workingPiezas);
+  const evaluated = sortedPiezas.filter(isPiezaEvaluada);
+  const maxEvalUt = evaluated
+    .map((p) => parseInt(p.ensayoNumero, 10))
+    .filter((n) => !isNaN(n))
+    .reduce((acc, n) => Math.max(acc, n), 0);
+
+  const letraNorm = caratula.letra.trim().toUpperCase();
+  const maxHojaUt =
+    caratula.ultimoEnsayoRegistrado === 0
+      ? 0
+      : (obra?.hojasResumen || [])
+          .filter((h) => h.caratulaLetra.trim().toUpperCase() === letraNorm)
+          .reduce((acc, h) => Math.max(acc, h.utHasta || 0), 0);
+
+  const nextUltimo =
+    evaluated.length > 0 || maxHojaUt > 0
+      ? Math.max(maxEvalUt, maxHojaUt)
+      : caratula.ultimoEnsayoRegistrado === 0
+      ? 0
+      : maxEvalUt;
+
+  return {
+    ...caratula,
+    piezas: sortedPiezas,
+    ultimoEnsayoRegistrado: nextUltimo,
+  };
 };
 
 export const hasPiezaRepairs = (report?: ReportData): boolean => {
@@ -557,7 +705,7 @@ export const syncObraWithReportUpdate = (
   const utNum = parseInt((utStr || report.ensayoNumero || '').trim(), 10);
   let nextCaratulas = obra.caratulas;
 
-  if (!isNaN(utNum) && utNum > 0) {
+  if ((isReportEvaluado(report) || shouldRegisterHoja) && !isNaN(utNum) && utNum > 0) {
     const currentLast = Number(caratula.ultimoEnsayoRegistrado || 0);
     if (utNum > currentLast) {
       nextCaratulas = obra.caratulas.map((c) =>
@@ -659,7 +807,7 @@ const normalizeHeaderKey = (val: unknown): string =>
 const mapRowsToPiezas = (
   rows: unknown[][],
   defaultDescripcion: string,
-  startingUtNumber: number
+  _startingUtNumber: number
 ): PiezaItem[] => {
   const cleanRows = rows
     .map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : []))
@@ -686,7 +834,6 @@ const mapRowsToPiezas = (
   const hasHeader = idIdx !== -1 || descIdx !== -1 || utIdx !== -1;
   const dataRows = hasHeader ? cleanRows.slice(1) : cleanRows;
 
-  let nextUt = startingUtNumber;
   const result: PiezaItem[] = [];
 
   dataRows.forEach((cols, idx) => {
@@ -698,7 +845,7 @@ const mapRowsToPiezas = (
     const colUt = utIdx !== -1 ? cols[utIdx] : cols[2];
     const colSold = soldIdx !== -1 ? cols[soldIdx] : cols[3];
 
-    const ensayoNum = (colUt || '').trim() || String(nextUt++);
+    const ensayoNum = (colUt || '').trim();
     result.push({
       id: `pieza-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
       identificacion: ident,
@@ -742,14 +889,13 @@ export const parsePiezasFromFile = async (
     const text = await file.text();
     const parsed = JSON.parse(text);
     const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.piezas) ? parsed.piezas : [];
-    let nextUt = startingUtNumber;
     return arr
       .filter((item: any) => item && (item.identificacion || item.identificacionPieza || item.pieza))
       .map((item: any, idx: number) => ({
         id: `pieza-${Date.now()}-${idx}`,
         identificacion: String(item.identificacion || item.identificacionPieza || item.pieza).trim(),
         descripcion: String(item.descripcion || item.descripcionPieza || defaultDescripcion).trim(),
-        ensayoNumero: String(item.ensayoNumero || item.ut || nextUt++).trim(),
+        ensayoNumero: String(item.ensayoNumero || item.ut || '').trim(),
         soldadorCuno: item.soldadorCuno ? String(item.soldadorCuno).trim() : undefined,
       }));
   }
@@ -2246,7 +2392,7 @@ export const applyImportedPdfsToObras = (
       const assignedUt =
         item.ensayoNumero ||
         existing.ensayoNumero ||
-        String(getNextUtForCaratula(targetCar));
+        '';
 
       const mergedReport: ReportData = {
         ...item.reportData,
@@ -2285,15 +2431,17 @@ export const applyImportedPdfsToObras = (
           item.reportData.detalleDEspesor || existing.reportData?.detalleDEspesor || '',
       };
 
-      const nextPiezas = targetCar.piezas.map((p, idx) =>
-        idx === existingPiezaIdx
-          ? {
-              ...p,
-              descripcion: item.descripcionPieza || p.descripcion,
-              ensayoNumero: assignedUt,
-              reportData: mergedReport,
-            }
-          : p
+      const nextPiezas = sortPiezasForCaratula(
+        targetCar.piezas.map((p, idx) =>
+          idx === existingPiezaIdx
+            ? {
+                ...p,
+                descripcion: item.descripcionPieza || p.descripcion,
+                ensayoNumero: assignedUt,
+                reportData: mergedReport,
+              }
+            : p
+        )
       );
 
       targetObra.caratulas[carIdx] = {
@@ -2302,8 +2450,15 @@ export const applyImportedPdfsToObras = (
       };
       updatedCount++;
     } else {
-      const assignedUt =
-        item.ensayoNumero || String(getNextUtForCaratula(targetCar));
+      const pdfHasControl = Boolean(
+        item.reportData.resultadoEnsayo || item.reportData.fechaEvaluacion
+      );
+      const assignedUt = item.ensayoNumero
+        ? item.ensayoNumero
+        : pdfHasControl
+        ? String(getNextUtForCaratula(targetCar, targetObra))
+        : '';
+
       const newPieza: PiezaItem = {
         id: `pieza-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         identificacion: item.identificacionPieza,
@@ -2320,14 +2475,14 @@ export const applyImportedPdfsToObras = (
 
       const utNum = parseInt(assignedUt, 10);
       const nextUltimo =
-        !isNaN(utNum) && utNum > (targetCar.ultimoEnsayoRegistrado || 0)
+        pdfHasControl && !isNaN(utNum) && utNum > (targetCar.ultimoEnsayoRegistrado || 0)
           ? utNum
           : targetCar.ultimoEnsayoRegistrado;
 
       targetObra.caratulas[carIdx] = {
         ...targetCar,
         ultimoEnsayoRegistrado: nextUltimo,
-        piezas: [...targetCar.piezas, newPieza],
+        piezas: sortPiezasForCaratula([...targetCar.piezas, newPieza]),
       };
       addedCount++;
     }

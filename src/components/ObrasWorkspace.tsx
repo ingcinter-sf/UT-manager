@@ -14,12 +14,15 @@ import {
   exportObraControlCsv,
   formatMesRegistro,
   getNextUtForCaratula,
+  isPiezaEvaluada,
   parseCinterPdfPlanilla,
   ParsedPdfPlanillaResult,
   parseObraFromFile,
   parsePiezasFromFile,
   parsePiezasFromText,
   readCroquisFileAsDataUrl,
+  sortPiezasForCaratula,
+  syncCaratulaAfterPiezaControl,
   syncObraWithReportUpdate,
 } from '../utils';
 import { HojaResumenSheet } from './HojaResumenSheet';
@@ -464,15 +467,16 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   };
 
   const getNextUtNumber = (caratula: CaratulaConfig): number =>
-    getNextUtForCaratula(caratula);
+    getNextUtForCaratula(caratula, selectedObra || undefined);
 
   const computeMaxUtWithList = (caratula: CaratulaConfig, piezas: PiezaItem[]): number | undefined => {
-    const maxPiezaUt = piezas
+    const maxEvalUt = piezas
+      .filter(isPiezaEvaluada)
       .map((p) => parseInt(p.ensayoNumero, 10))
       .filter((n) => !isNaN(n))
       .reduce((acc, n) => Math.max(acc, n), 0);
-    const combined = Math.max(caratula.ultimoEnsayoRegistrado || 0, maxPiezaUt);
-    return combined > 0 ? combined : undefined;
+    const combined = Math.max(caratula.ultimoEnsayoRegistrado || 0, maxEvalUt);
+    return combined > 0 ? combined : caratula.ultimoEnsayoRegistrado === 0 ? 0 : undefined;
   };
 
   const handleAddPiezaManual = (e: React.FormEvent) => {
@@ -481,17 +485,17 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     const ident = newPiezaId.trim();
     if (!ident) return;
 
-    const nextUt = newPiezaUt.trim() || String(getNextUtNumber(selectedCaratula));
+    const explicitUt = newPiezaUt.trim();
     const newPieza: PiezaItem = {
       id: `pieza-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       identificacion: ident,
       descripcion: newPiezaDesc.trim() || selectedCaratula.titulo,
-      ensayoNumero: nextUt,
+      ensayoNumero: explicitUt,
       soldadorCuno: newPiezaSoldador.trim() || undefined,
       lote: newPiezaLote.trim() || undefined,
     };
 
-    const nextPiezas = [...selectedCaratula.piezas, newPieza];
+    const nextPiezas = sortPiezasForCaratula([...selectedCaratula.piezas, newPieza]);
     handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
       piezas: nextPiezas,
       ultimoEnsayoRegistrado: computeMaxUtWithList(selectedCaratula, nextPiezas),
@@ -501,7 +505,11 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     setNewPiezaDesc('');
     setNewPiezaUt('');
     setNewPiezaSoldador('');
-    onNotify(`Pieza "${ident}" agregada (UT Nº ${nextUt})`);
+    onNotify(
+      explicitUt
+        ? `Pieza "${ident}" agregada (UT Nº ${explicitUt})`
+        : `Pieza "${ident}" agregada como pendiente (se asignará UT Nº al controlar)`
+    );
   };
 
   const handleImportPiezasFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -516,7 +524,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       if (imported.length === 0) {
         onNotify('No se encontraron piezas válidas en el archivo');
       } else {
-        const nextPiezas = [...selectedCaratula.piezas, ...imported];
+        const nextPiezas = sortPiezasForCaratula([...selectedCaratula.piezas, ...imported]);
         handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
           piezas: nextPiezas,
           ultimoEnsayoRegistrado: computeMaxUtWithList(selectedCaratula, nextPiezas),
@@ -542,7 +550,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       onNotify('Ingrese al menos una identificación de pieza');
       return;
     }
-    const nextPiezas = [...selectedCaratula.piezas, ...imported];
+    const nextPiezas = sortPiezasForCaratula([...selectedCaratula.piezas, ...imported]);
     handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
       piezas: nextPiezas,
       ultimoEnsayoRegistrado: computeMaxUtWithList(selectedCaratula, nextPiezas),
@@ -556,7 +564,8 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     if (!selectedObra || !selectedCaratula) return;
     const deleted = selectedCaratula.piezas.find((p) => p.id === piezaId);
     const remaining = selectedCaratula.piezas.filter((p) => p.id !== piezaId);
-    const maxRemainingUt = remaining
+    const maxEvalRemainingUt = remaining
+      .filter(isPiezaEvaluada)
       .map((p) => parseInt(p.ensayoNumero, 10))
       .filter((n) => !isNaN(n))
       .reduce((acc, n) => Math.max(acc, n), 0);
@@ -567,7 +576,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     if (remaining.length === 0) {
       nextUltimo = 0;
     } else if (!isNaN(deletedUt) && deletedUt >= currentLast) {
-      nextUltimo = maxRemainingUt;
+      nextUltimo = maxEvalRemainingUt;
     }
 
     handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
@@ -593,8 +602,11 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
   const handleRenumberPiezasFrom = (startAt = 1) => {
     if (!selectedObra || !selectedCaratula || selectedCaratula.piezas.length === 0) return;
-    const renumbered = selectedCaratula.piezas.map((p, idx) => {
-      const nextUt = String(startAt + idx);
+    const sorted = sortPiezasForCaratula(selectedCaratula.piezas);
+    let evalCounter = startAt;
+    const renumbered = sorted.map((p) => {
+      const evaluated = isPiezaEvaluada(p);
+      const nextUt = evaluated ? String(evalCounter++) : '';
       return {
         ...p,
         ensayoNumero: nextUt,
@@ -603,12 +615,15 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           : undefined,
       };
     });
+    const evaluatedCount = evalCounter - startAt;
     handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
       piezas: renumbered,
-      ultimoEnsayoRegistrado: startAt + renumbered.length - 1,
+      ultimoEnsayoRegistrado: evaluatedCount > 0 ? startAt + evaluatedCount - 1 : 0,
     });
     onNotify(
-      `Numeración UT actualizada desde ${startAt} hasta ${startAt + renumbered.length - 1}`
+      evaluatedCount > 0
+        ? `UT renumerados para ${evaluatedCount} pieza(s) controlada(s) desde ${startAt}. Pendientes listas para asignar al controlar.`
+        : 'UT de piezas pendientes limpiados: la primera pieza controlada recibirá UT Nº 1.'
     );
   };
 
@@ -624,13 +639,21 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           : undefined,
       };
     });
-    const maxUt = nextPiezas
-      .map((p) => parseInt(p.ensayoNumero, 10))
-      .filter((n) => !isNaN(n))
-      .reduce((acc, n) => Math.max(acc, n), 0);
     handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
       piezas: nextPiezas,
-      ultimoEnsayoRegistrado: maxUt,
+    });
+  };
+
+  const handleCommitPiezaUt = (piezaId: string) => {
+    if (!selectedObra || !selectedCaratula) return;
+    const syncedCar = syncCaratulaAfterPiezaControl(
+      selectedCaratula,
+      piezaId,
+      selectedObra
+    );
+    handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
+      piezas: syncedCar.piezas,
+      ultimoEnsayoRegistrado: syncedCar.ultimoEnsayoRegistrado,
     });
   };
 
@@ -736,7 +759,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       (p) => !p.reportData?.resultadoEnsayo
     ).length;
 
-    const filteredPiezas = selectedCaratula.piezas.filter((p) => {
+    const filteredPiezas = sortPiezasForCaratula(selectedCaratula.piezas).filter((p) => {
       const dict = p.reportData?.resultadoEnsayo || '';
       if (piezaStatusFilter === 'PENDIENTE' && dict !== '') return false;
       if (piezaStatusFilter === 'APROBADO' && dict !== 'APROBADO') return false;
@@ -960,7 +983,8 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 type="text"
                 value={newPiezaUt}
                 onChange={(e) => setNewPiezaUt(e.target.value)}
-                placeholder={String(getNextUtNumber(selectedCaratula))}
+                placeholder="Pend."
+                title="Opcional: se asignará el UT Nº correlativo automáticamente al controlar la pieza"
                 className="w-full border border-slate-300 rounded-lg px-2 py-2 font-mono font-bold text-center text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
               />
             </div>
@@ -1049,27 +1073,46 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               </div>
             </div>
             {(() => {
+              const evaluatedList = selectedCaratula.piezas.filter(isPiezaEvaluada);
+              const hasPendingWithPreassignedUt = selectedCaratula.piezas.some(
+                (p) => !isPiezaEvaluada(p) && Boolean((p.ensayoNumero || '').trim())
+              );
               const needsRenumberFrom1 =
-                selectedCaratula.piezas.length > 0 &&
-                selectedCaratula.piezas.some((p, i) => p.ensayoNumero !== String(i + 1));
+                hasPendingWithPreassignedUt ||
+                (evaluatedList.length > 0 &&
+                  evaluatedList.some((p, i) => p.ensayoNumero !== String(i + 1)));
+              const nextUtToAssign = getNextUtNumber(selectedCaratula);
 
               return (
                 <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-blue-800 text-[11px] font-semibold tabular-nums"
+                    title="Número de informe que se asignará automáticamente a la próxima pieza que controles"
+                  >
+                    Próximo UT al controlar: <strong>{nextUtToAssign}</strong>
+                  </span>
+
                   {selectedCaratula.piezas.length > 0 ? (
                     <>
-                      <button
-                        type="button"
-                        onClick={() => handleRenumberPiezasFrom(1)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap transition-colors ${
-                          needsRenumberFrom1
-                            ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
-                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                        }`}
-                        title="Reasignar UT Nº correlativos comenzando desde 1"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span>Renumerar UT desde 1</span>
-                      </button>
+                      {needsRenumberFrom1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRenumberPiezasFrom(1)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap transition-colors bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
+                          title={
+                            evaluatedList.length > 0
+                              ? 'Reasignar UT Nº correlativos a las piezas controladas y dejar las pendientes sin número hasta controlar'
+                              : 'Limpiar UT preasignados de piezas pendientes para que la primera controlada reciba UT Nº 1'
+                          }
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>
+                            {evaluatedList.length > 0
+                              ? 'Renumerar UT desde 1'
+                              : 'Limpiar UT pendientes'}
+                          </span>
+                        </button>
+                      )}
 
                       {confirmClearPiezas ? (
                         <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1 text-[11px]">
@@ -1114,9 +1157,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                       title="Reiniciar el contador correlativo para que la próxima pieza sea UT Nº 1"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      <span>
-                        Próximo UT: {getNextUtNumber(selectedCaratula)} (Reiniciar a 1)
-                      </span>
+                      <span>Reiniciar a UT Nº 1</span>
                     </button>
                   ) : null}
                 </div>
@@ -1142,7 +1183,8 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                    <th className="py-2.5 px-4 w-20">UT Nº</th>
+                    <th className="py-2.5 px-3 w-10 text-center">#</th>
+                    <th className="py-2.5 px-4 w-24">UT Nº</th>
                     <th className="py-2.5 px-4">Identificación</th>
                     <th className="py-2.5 px-4">Descripción</th>
                     <th className="py-2.5 px-4">Soldador</th>
@@ -1152,12 +1194,13 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredPiezas.map((pieza) => {
+                  {filteredPiezas.map((pieza, idx) => {
                     const dictamen = pieza.reportData?.resultadoEnsayo || '';
                     const fechaEval = pieza.reportData?.fechaEvaluacion || '';
                     const fechaRep =
                       pieza.reportData?.fechaReparacion || pieza.fechaReparacion || '';
                     const isCurrent = activePiezaId === pieza.id;
+                    const evaluated = isPiezaEvaluada(pieza);
 
                     return (
                       <tr
@@ -1166,13 +1209,32 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                           isCurrent ? 'bg-blue-50/40' : ''
                         }`}
                       >
+                        <td className="py-2.5 px-3 text-center text-[11px] font-medium text-slate-400 tabular-nums">
+                          {idx + 1}
+                        </td>
                         <td className="py-2.5 px-4">
                           <input
                             type="text"
                             value={pieza.ensayoNumero}
                             onChange={(e) => handleUpdatePiezaUt(pieza.id, e.target.value)}
+                            onBlur={() => handleCommitPiezaUt(pieza.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                (e.currentTarget as HTMLInputElement).blur();
+                              }
+                            }}
+                            placeholder="Pend."
                             aria-label={`UT Nº para ${pieza.identificacion}`}
-                            className="w-14 text-center font-mono font-bold text-slate-800 border border-transparent hover:border-slate-300 focus:border-blue-500 focus:bg-white rounded px-1.5 py-1 bg-transparent focus:outline-none tabular-nums"
+                            title={
+                              evaluated
+                                ? `Informe UT Nº ${pieza.ensayoNumero || '-'}`
+                                : 'Al realizar el control se asignará el UT Nº correlativo y se ordenará en la lista'
+                            }
+                            className={`w-16 text-center font-mono font-bold rounded px-1.5 py-1 focus:outline-none tabular-nums border ${
+                              evaluated
+                                ? 'bg-blue-50/80 border-blue-200 text-blue-800 focus:border-blue-500 focus:bg-white'
+                                : 'bg-transparent border-transparent text-slate-400 placeholder:text-slate-400 placeholder:font-sans placeholder:font-normal hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:text-slate-800'
+                            }`}
                           />
                         </td>
                         <td className="py-3 px-4 font-bold text-slate-900">
