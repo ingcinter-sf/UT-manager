@@ -30,6 +30,7 @@ import {
   isReportEvaluado,
   normalizeCorrelativeFallas,
   reconcileCaratulaHojasResumen,
+  sortPiezasForCaratula,
   syncCaratulaAfterPiezaControl,
   syncObraWithReportUpdate,
   syncSectorsFromTablaRegistro,
@@ -208,6 +209,12 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showOriginalPdfModal, setShowOriginalPdfModal] = useState(false);
   const [isHojaResumenOpen, setIsHojaResumenOpen] = useState(false);
+  const [batchExportTarget, setBatchExportTarget] = useState<{
+    obra: ObraItem;
+    caratula: CaratulaConfig;
+    reports: ReportData[];
+  } | null>(null);
+  const batchPrintContainerRef = React.useRef<HTMLDivElement>(null);
   const lastLoadedReportRef = React.useRef<ReportData | null>(null);
   const hydratedObrasRef = React.useRef(false);
   const hydratedReportRef = React.useRef(false);
@@ -219,6 +226,7 @@ export default function App() {
   reportRef.current = report;
 
   const handleSetAppMode = (mode: MainAppMode) => {
+    setBatchExportTarget(null);
     setAppMode(mode);
   };
 
@@ -650,6 +658,79 @@ export default function App() {
     window.print();
   };
 
+  const triggerBatchPrintWithTitle = (obraNombre: string, carLetra: string) => {
+    const prevTitle = document.title;
+    const safeObra = (obraNombre || 'Obra').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const safeCar = (carLetra || 'A').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    document.title = `END-UT_${safeObra}_Caratula-${safeCar}_Aprobadas`;
+    const restore = () => {
+      document.title = prevTitle;
+      window.removeEventListener('afterprint', restore);
+    };
+    window.addEventListener('afterprint', restore);
+    window.print();
+    setTimeout(restore, 4000);
+  };
+
+  const handleExportApprovedPdf = (obra: ObraItem, caratula: CaratulaConfig) => {
+    const sorted = sortPiezasForCaratula(caratula.piezas);
+    const approvedPiezas = sorted.filter(
+      (p) => (p.reportData?.resultadoEnsayo || '') === 'APROBADO'
+    );
+    if (approvedPiezas.length === 0) {
+      showToast(
+        `No hay piezas con control APROBADO en Carátula ${caratula.letra} para exportar`
+      );
+      return;
+    }
+    const reports = approvedPiezas.map((pieza) =>
+      ensureCorrelativeFallas(buildReportForPieza(obra, caratula, pieza, blankReport))
+    );
+    setBatchExportTarget({ obra, caratula, reports });
+    showToast(
+      `Preparando 1 PDF con ${reports.length} pieza${reports.length === 1 ? '' : 's'} aprobada${reports.length === 1 ? '' : 's'} (${reports.length * 2} páginas)`
+    );
+  };
+
+  useEffect(() => {
+    if (!batchExportTarget) return;
+    let cancelled = false;
+
+    const runPrint = async () => {
+      const container = batchPrintContainerRef.current;
+      if (container) {
+        const imgs = Array.from(container.querySelectorAll('img'));
+        await Promise.all(
+          imgs.map((img) => {
+            if (img.complete) return Promise.resolve();
+            return new Promise<void>((resolve) => {
+              const done = () => resolve();
+              img.addEventListener('load', done, { once: true });
+              img.addEventListener('error', done, { once: true });
+              setTimeout(done, 1500);
+            });
+          })
+        );
+      }
+      if (cancelled) return;
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+          if (!cancelled) {
+            triggerBatchPrintWithTitle(
+              batchExportTarget.obra.nombre,
+              batchExportTarget.caratula.letra
+            );
+          }
+        }, 120);
+      });
+    };
+
+    void runPrint();
+    return () => {
+      cancelled = true;
+    };
+  }, [batchExportTarget]);
+
   const handleExportFullBackup = () => {
     const payload = {
       version: 1,
@@ -967,7 +1048,7 @@ export default function App() {
         })()}
 
         {/* MODE 0: OBRAS, CARÁTULAS Y PIEZAS */}
-        {appMode === 'obras' && (
+        {appMode === 'obras' && !batchExportTarget && (
           <div className="w-full animate-in fade-in duration-150">
             <ObrasWorkspace
               obras={obras}
@@ -981,9 +1062,85 @@ export default function App() {
               setSelectedCaratulaId={setSelectedCaratulaId}
               activePiezaId={activePiezaId}
               onOpenPieza={handleOpenPieza}
+              onExportApprovedPdf={handleExportApprovedPdf}
               onNotify={showToast}
               onHojaPreviewChange={setIsHojaResumenOpen}
             />
+          </div>
+        )}
+
+        {/* BATCH EXPORT VIEW: ALL APPROVED PIECES OF A CARÁTULA IN 1 SINGLE PDF */}
+        {appMode === 'obras' && batchExportTarget && (
+          <div className="w-full flex flex-col items-center animate-in fade-in duration-150">
+            <div className="no-print w-full max-w-[210mm] mb-4 bg-white p-3.5 rounded-xl shadow-sm border border-slate-300 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold text-slate-900">
+                  Exportar todo a PDF · {batchExportTarget.obra.nombre} · Carátula{' '}
+                  {batchExportTarget.caratula.letra}
+                </div>
+                <div className="text-[11px] text-slate-600">
+                  {batchExportTarget.reports.length} pieza
+                  {batchExportTarget.reports.length === 1 ? '' : 's'} con control{' '}
+                  <span className="font-bold text-emerald-700">APROBADO</span> en 1 solo archivo (
+                  {batchExportTarget.reports.length * 2} páginas A4)
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBatchExportTarget(null)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Volver</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerBatchPrintWithTitle(
+                      batchExportTarget.obra.nombre,
+                      batchExportTarget.caratula.letra
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3.5 py-1.5 rounded-lg text-xs shadow transition-colors"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Guardar / Imprimir 1 PDF</span>
+                </button>
+              </div>
+            </div>
+
+            <div
+              ref={batchPrintContainerRef}
+              className="sheet-container flex flex-col items-center gap-8 print:gap-0 print:block w-full"
+            >
+              {batchExportTarget.reports.map((rep, idx) => {
+                const isLastReport = idx === batchExportTarget.reports.length - 1;
+                return (
+                  <React.Fragment key={`${rep.identificacionPieza}-${rep.ensayoNumero}-${idx}`}>
+                    <div className="print-page-break w-full flex justify-center print:block">
+                      <ReportPage1
+                        data={rep}
+                        onChange={() => {}}
+                        isPrintMode={true}
+                      />
+                    </div>
+                    <div
+                      className={`${
+                        !isLastReport ? 'print-page-break' : ''
+                      } w-full flex justify-center print:block`}
+                    >
+                      <ReportPage2
+                        data={rep}
+                        onChange={() => {}}
+                        isPrintMode={true}
+                      />
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+            </div>
           </div>
         )}
 
