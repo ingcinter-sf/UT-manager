@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import * as XLSX from 'xlsx';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import './pdfWorkerInit';
 import {
   CaratulaConfig,
   DetailStatus,
@@ -11,8 +11,6 @@ import {
   PiezaItem,
   ReportData,
 } from './types';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 /**
  * Utility functions for CINTER Ultrasonic Inspection Report

@@ -171,6 +171,18 @@ const mergeWithSeededObras = (parsed: ObraItem[]): ObraItem[] => {
   return merged;
 };
 
+const readOfflineSeed = (): { obras?: ObraItem[]; activeReport?: ReportData } | null => {
+  if (typeof document === 'undefined') return null;
+  try {
+    const el = document.getElementById('cinter-offline-seed');
+    if (!el || !el.textContent?.trim()) return null;
+    const parsed = JSON.parse(el.textContent);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
 export default function App() {
   const [report, setReport] = useState<ReportData>(() => {
     try {
@@ -180,6 +192,10 @@ export default function App() {
       }
     } catch (e) {
       console.warn('Could not load report from localStorage', e);
+    }
+    const seed = readOfflineSeed();
+    if (seed?.activeReport) {
+      return normalizeLoadedReport(seed.activeReport);
     }
     return { ...modeloActualizadoReport };
   });
@@ -196,6 +212,10 @@ export default function App() {
     } catch (e) {
       console.warn('Could not load obras from localStorage', e);
     }
+    const seed = readOfflineSeed();
+    if (seed && Array.isArray(seed.obras) && seed.obras.length > 0) {
+      return mergeWithSeededObras(seed.obras);
+    }
     return initialObras;
   });
 
@@ -209,6 +229,7 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showOriginalPdfModal, setShowOriginalPdfModal] = useState(false);
   const [isHojaResumenOpen, setIsHojaResumenOpen] = useState(false);
+  const [isDownloadingOfflineHtml, setIsDownloadingOfflineHtml] = useState(false);
   const [batchExportTarget, setBatchExportTarget] = useState<{
     obra: ObraItem;
     caratula: CaratulaConfig;
@@ -754,6 +775,58 @@ export default function App() {
     showToast(`Respaldo completo descargado (${obras.length} obra${obras.length === 1 ? '' : 's'})`);
   };
 
+  const handleDownloadOfflineHtml = async () => {
+    if (isDownloadingOfflineHtml) return;
+    setIsDownloadingOfflineHtml(true);
+    try {
+      const res = await fetch(`./offline/cinter-ut-offline.html?v=${Date.now()}`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        throw new Error('No se encontró el archivo offline compilado');
+      }
+      const templateHtml = await res.text();
+      if (!templateHtml.includes('id="root"')) {
+        throw new Error('La plantilla offline no es válida');
+      }
+
+      const seedJson = JSON.stringify({
+        obras,
+        activeReport: report,
+      }).replace(/<\//g, '<\\/');
+
+      const seedTag = `<script id="cinter-offline-seed" type="application/json">${seedJson}</script>`;
+      const cleanedHtml = templateHtml.replace(
+        /<script id="cinter-offline-seed" type="application\/json">[\s\S]*?<\/script>/i,
+        ''
+      );
+      const bodyCloseIdx = cleanedHtml.lastIndexOf('</body>');
+      const finalHtml =
+        bodyCloseIdx !== -1
+          ? `${cleanedHtml.slice(0, bodyCloseIdx)}${seedTag}\n${cleanedHtml.slice(bodyCloseIdx)}`
+          : `${cleanedHtml}\n${seedTag}`;
+
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const blob = new Blob([finalHtml], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `CINTER-END-UT-Offline_${dateStamp}.html`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      showToast(
+        `Versión Offline HTML descargada (${obras.length} obra${obras.length === 1 ? '' : 's'} incluidas)`
+      );
+    } catch (err) {
+      console.error('Error descargando versión offline HTML', err);
+      showToast('No se pudo generar el archivo HTML offline');
+    } finally {
+      setIsDownloadingOfflineHtml(false);
+    }
+  };
+
   const handleImportFullBackup = (fileContent: string) => {
     try {
       const parsed = JSON.parse(fileContent);
@@ -876,6 +949,8 @@ export default function App() {
         onImportJson={handleImportJson}
         onOpenPdfComparison={() => setShowOriginalPdfModal(true)}
         onUploadCroquis={handleUploadCroquis}
+        onDownloadOfflineHtml={handleDownloadOfflineHtml}
+        isDownloadingOfflineHtml={isDownloadingOfflineHtml}
       />
 
       {/* Toast Alert */}
@@ -1366,12 +1441,23 @@ export default function App() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="flex-1 bg-slate-100 p-2">
-              <iframe
-                src="/assets/aistudio/PC_C41000_66e0c789.pdf"
-                title="PDF Modelo Actualizado"
-                className="w-full h-full rounded border border-slate-300"
-              />
+            <div className="flex-1 bg-slate-100 p-2 flex items-center justify-center">
+              {typeof window !== 'undefined' && window.location.protocol === 'file:' ? (
+                <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-md text-center space-y-2 text-xs text-slate-600">
+                  <p className="font-bold text-slate-900 text-sm">
+                    Modo Offline Local
+                  </p>
+                  <p>
+                    El PDF modelo de referencia no se incrusta en el archivo HTML offline para mantenerlo liviano y rápido sin internet.
+                  </p>
+                </div>
+              ) : (
+                <iframe
+                  src="/assets/aistudio/PC_C41000_66e0c789.pdf"
+                  title="PDF Modelo Actualizado"
+                  className="w-full h-full rounded border border-slate-300"
+                />
+              )}
             </div>
             <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-xs text-slate-600 flex justify-between items-center">
               <span>Este visor muestra el PDF modelo actualizado para contrastar la fidelidad del formato digital.</span>

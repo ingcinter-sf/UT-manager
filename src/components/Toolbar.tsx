@@ -12,9 +12,11 @@ import {
   LayoutGrid,
   Eye,
   Columns,
+  FileDown,
 } from 'lucide-react';
 import { ReportData } from '../types';
 import { readCroquisFileAsDataUrl } from '../utils';
+import cinterLogoImg from '../assets/cinter-logo.png';
 
 export type MainAppMode = 'obras' | 'cards' | 'preview' | 'split';
 
@@ -28,6 +30,8 @@ interface ToolbarProps {
   onImportJson: (data: ReportData) => void;
   onOpenPdfComparison: () => void;
   onUploadCroquis: (dataUrl: string) => void;
+  onDownloadOfflineHtml?: () => void;
+  isDownloadingOfflineHtml?: boolean;
 }
 
 export const Toolbar: React.FC<ToolbarProps> = ({
@@ -40,6 +44,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onImportJson,
   onOpenPdfComparison,
   onUploadCroquis,
+  onDownloadOfflineHtml,
+  isDownloadingOfflineHtml = false,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
@@ -108,6 +114,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   };
 
   const isEditingReport = appMode !== 'obras';
+  const isOfflineStandalone =
+    import.meta.env.VITE_OFFLINE_SINGLEFILE === 'true' ||
+    (typeof window !== 'undefined' && window.location.protocol === 'file:');
 
   return (
     <header className="no-print bg-slate-900 text-white shadow-md border-b border-slate-800 sticky top-0 z-40">
@@ -116,7 +125,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         <div className="flex items-center gap-3">
           <div className="h-9 w-9 bg-white rounded-lg p-1 flex items-center justify-center shadow-sm">
             <img
-              src="/assets/aistudio/ImagotipoV_06__1__39317061.png"
+              src={cinterLogoImg}
               alt="CINTER"
               className="h-full w-full object-contain"
             />
@@ -210,6 +219,21 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             onChange={handleCroquisUpload}
           />
 
+          {!isOfflineStandalone && onDownloadOfflineHtml && (
+            <button
+              type="button"
+              onClick={onDownloadOfflineHtml}
+              disabled={isDownloadingOfflineHtml}
+              title="Descargar toda la aplicación en un único archivo HTML con sus obras cargadas para usar sin internet"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-sky-300 hover:text-white hover:bg-slate-800 rounded-lg border border-slate-700 text-[11px] font-semibold disabled:opacity-60 whitespace-nowrap shrink-0"
+            >
+              <FileDown className="w-3.5 h-3.5 text-sky-400" />
+              <span className="hidden md:inline">
+                {isDownloadingOfflineHtml ? 'Generando...' : 'HTML Offline'}
+              </span>
+            </button>
+          )}
+
           {/* Secondary tools & Full Backup dropdown ("Más") */}
           <div className="relative" ref={menuRef}>
             <button
@@ -224,6 +248,31 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
             {menuOpen && (
               <div className="absolute right-0 mt-2 w-64 bg-white text-slate-800 rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
+                {!isOfflineStandalone && onDownloadOfflineHtml && (
+                  <>
+                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Uso sin Internet
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isDownloadingOfflineHtml}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onDownloadOfflineHtml();
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-sky-50 flex items-center gap-2 font-semibold text-sky-800 disabled:opacity-60"
+                    >
+                      <FileDown className="w-4 h-4 text-sky-600 shrink-0" />
+                      <span>
+                        {isDownloadingOfflineHtml
+                          ? 'Generando HTML Offline...'
+                          : 'Descargar versión Offline (.html)'}
+                      </span>
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
+                  </>
+                )}
+
                 <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   Copia de Seguridad (Todas las Obras)
                 </div>
