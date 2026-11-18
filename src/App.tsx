@@ -795,16 +795,37 @@ export default function App() {
         activeReport: report,
       }).replace(/<\//g, '<\\/');
 
-      const seedTag = `<script id="cinter-offline-seed" type="application/json">${seedJson}</script>`;
-      const cleanedHtml = templateHtml.replace(
-        /<script id="cinter-offline-seed" type="application\/json">[\s\S]*?<\/script>/i,
-        ''
-      );
-      const bodyCloseIdx = cleanedHtml.lastIndexOf('</body>');
-      const finalHtml =
-        bodyCloseIdx !== -1
-          ? `${cleanedHtml.slice(0, bodyCloseIdx)}${seedTag}\n${cleanedHtml.slice(bodyCloseIdx)}`
-          : `${cleanedHtml}\n${seedTag}`;
+      const seedTag =
+        '<' + 'script id="cinter-offline-seed" type="application/json">' +
+        seedJson +
+        '<' + '/script>';
+
+      const headEndIdx = templateHtml.lastIndexOf('</head>');
+      const searchFrom = headEndIdx !== -1 ? headEndIdx : 0;
+      const seedOpenMarker = '<' + 'script id="cinter-offline-seed"';
+      const seedCloseMarker = '<' + '/script>';
+      const existingStart = templateHtml.indexOf(seedOpenMarker, searchFrom);
+      let finalHtml: string;
+
+      if (existingStart !== -1) {
+        const existingEnd = templateHtml.indexOf(seedCloseMarker, existingStart);
+        if (existingEnd !== -1) {
+          finalHtml =
+            templateHtml.slice(0, existingStart) +
+            seedTag +
+            templateHtml.slice(existingEnd + seedCloseMarker.length);
+        } else {
+          finalHtml = templateHtml;
+        }
+      } else {
+        const appCodeIdx = templateHtml.indexOf('<' + 'script id="cinter-app-code"', searchFrom);
+        const bodyCloseIdx = templateHtml.lastIndexOf('</body>');
+        const insertAt = appCodeIdx !== -1 ? appCodeIdx : bodyCloseIdx;
+        finalHtml =
+          insertAt !== -1
+            ? `${templateHtml.slice(0, insertAt)}${seedTag}\n${templateHtml.slice(insertAt)}`
+            : `${templateHtml}\n${seedTag}`;
+      }
 
       const dateStamp = new Date().toISOString().slice(0, 10);
       const blob = new Blob([finalHtml], { type: 'text/html;charset=utf-8' });
