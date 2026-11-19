@@ -225,6 +225,13 @@ export default function App() {
 
   const [appMode, setAppMode] = useState<MainAppMode>('obras');
   const [activeView, setActiveView] = useState<'both' | 'page1' | 'page2'>('both');
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('cinter_end_ut_theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showOriginalPdfModal, setShowOriginalPdfModal] = useState(false);
@@ -245,6 +252,17 @@ export default function App() {
   obrasRef.current = obras;
   const reportRef = React.useRef(report);
   reportRef.current = report;
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', isDarkMode);
+    }
+    try {
+      localStorage.setItem('cinter_end_ut_theme', isDarkMode ? 'dark' : 'light');
+    } catch {
+      // Ignore storage quota / privacy mode failures
+    }
+  }, [isDarkMode]);
 
   const handleSetAppMode = (mode: MainAppMode) => {
     setBatchExportTarget(null);
@@ -958,7 +976,7 @@ export default function App() {
     : null;
 
   return (
-    <div className="min-h-screen bg-slate-200/90 print:bg-white print:min-h-0 flex flex-col font-sans selection:bg-blue-200">
+    <div className="app-shell min-h-screen bg-slate-200/90 print:bg-white print:min-h-0 flex flex-col font-sans selection:bg-blue-200 dark:selection:bg-blue-800">
       {/* Top Main Navigation Bar */}
       <Toolbar
         appMode={appMode}
@@ -972,6 +990,8 @@ export default function App() {
         onUploadCroquis={handleUploadCroquis}
         onDownloadOfflineHtml={handleDownloadOfflineHtml}
         isDownloadingOfflineHtml={isDownloadingOfflineHtml}
+        isDarkMode={isDarkMode}
+        onToggleDarkMode={() => setIsDarkMode((prev) => !prev)}
       />
 
       {/* Toast Alert */}
@@ -1125,7 +1145,7 @@ export default function App() {
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap text-white ${
                           isNextPending
                             ? 'bg-blue-600 hover:bg-blue-700'
-                            : 'bg-slate-900 hover:bg-slate-800'
+                            : 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 dark:border dark:border-slate-600'
                         }`}
                       >
                         <span>

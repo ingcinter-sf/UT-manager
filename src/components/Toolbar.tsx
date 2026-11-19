@@ -13,6 +13,8 @@ import {
   Eye,
   Columns,
   FileDown,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { ReportData } from '../types';
 import { readCroquisFileAsDataUrl } from '../utils';
@@ -32,6 +34,8 @@ interface ToolbarProps {
   onUploadCroquis: (dataUrl: string) => void;
   onDownloadOfflineHtml?: () => void;
   isDownloadingOfflineHtml?: boolean;
+  isDarkMode: boolean;
+  onToggleDarkMode: () => void;
 }
 
 export const Toolbar: React.FC<ToolbarProps> = ({
@@ -46,6 +50,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onUploadCroquis,
   onDownloadOfflineHtml,
   isDownloadingOfflineHtml = false,
+  isDarkMode,
+  onToggleDarkMode,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
@@ -123,7 +129,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       <div className="max-w-7xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
         {/* Brand */}
         <div className="flex items-center gap-3">
-          <div className="h-9 w-9 bg-white rounded-lg p-1 flex items-center justify-center shadow-sm">
+          <div className="h-9 w-9 bg-white keep-light rounded-lg p-1 flex items-center justify-center shadow-sm">
             <img
               src={cinterLogoImg}
               alt="CINTER"
@@ -233,6 +239,21 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               </span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onToggleDarkMode}
+            title={isDarkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+            aria-label={isDarkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-slate-200 hover:text-white hover:bg-slate-800 rounded-lg border border-slate-700 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
+          >
+            {isDarkMode ? (
+              <Sun className="w-3.5 h-3.5 text-amber-400" />
+            ) : (
+              <Moon className="w-3.5 h-3.5 text-sky-300" />
+            )}
+            <span className="hidden lg:inline">{isDarkMode ? 'Claro' : 'Oscuro'}</span>
+          </button>
 
           {/* Secondary tools & Full Backup dropdown ("Más") */}
           <div className="relative" ref={menuRef}>

@@ -988,7 +988,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 dark:border dark:border-slate-600 text-white text-xs font-semibold whitespace-nowrap shrink-0"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Importar Archivo</span>
@@ -1532,7 +1532,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 {selectedObra.clienteLogo && (
-                  <div className="h-10 max-w-[120px] px-2 py-1 rounded-lg border border-slate-200 bg-white flex items-center justify-center shrink-0">
+                  <div className="h-10 max-w-[120px] px-2 py-1 rounded-lg border border-slate-200 bg-white keep-light flex items-center justify-center shrink-0">
                     <img
                       src={selectedObra.clienteLogo}
                       alt={`Logo ${selectedObra.cliente || selectedObra.nombre}`}
@@ -1826,7 +1826,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                                 setPiezaStatusFilter('TODAS');
                                 setSelectedCaratulaId(car.id);
                               }}
-                              className="w-7 h-7 rounded bg-slate-900 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center justify-center"
+                              className="w-7 h-7 rounded bg-slate-900 hover:bg-blue-700 dark:bg-slate-700 dark:hover:bg-blue-600 text-white font-bold text-xs inline-flex items-center justify-center"
                               title={`Ir a Lista de Piezas de Carátula ${car.letra}`}
                             >
                               {car.letra}
@@ -1990,7 +1990,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => setActiveHoja(hoja.id)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-blue-700 text-white font-semibold whitespace-nowrap"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-blue-700 dark:bg-slate-700 dark:hover:bg-blue-600 text-white font-semibold whitespace-nowrap"
                                     title={`Abrir Hoja Resumen Nº ${hoja.numeroHoja} (${piezasCount} piezas)`}
                                   >
                                     <Eye className="w-3.5 h-3.5 text-emerald-400" />
@@ -2136,7 +2136,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-center gap-3 flex-1 min-w-0">
-                            <span className="w-9 h-9 rounded-lg bg-slate-900 text-white font-bold text-sm flex items-center justify-center shrink-0">
+                            <span className="w-9 h-9 rounded-lg bg-slate-900 dark:bg-slate-700 text-white font-bold text-sm flex items-center justify-center shrink-0">
                               {car.letra}
                             </span>
                             <div className="flex-1 min-w-0">
@@ -2388,7 +2388,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setShowNewObraForm((v) => !v)}
-            className="inline-flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>Nueva Obra</span>
@@ -2501,7 +2501,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               onClick={() => setEstadoFilter(tab.key)}
               className={`px-3 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
                 estadoFilter === tab.key
-                  ? 'bg-slate-900 text-white'
+                  ? 'bg-slate-900 dark:bg-blue-600 text-white'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
               }`}
             >
@@ -2620,7 +2620,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
                     <div className="flex items-start gap-1.5 shrink-0">
                       {obra.clienteLogo ? (
-                        <div className="relative group/logo h-11 max-w-[116px] min-w-[48px] px-2 py-1 rounded-lg border border-slate-200 bg-white flex items-center justify-center">
+                        <div className="relative group/logo h-11 max-w-[116px] min-w-[48px] px-2 py-1 rounded-lg border border-slate-200 bg-white keep-light flex items-center justify-center">
                           <button
                             type="button"
                             onClick={() => {
@@ -2774,7 +2774,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                     setSelectedCaratulaId(null);
                     setSelectedObraId(obra.id);
                   }}
-                  className="w-full inline-flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 px-4 rounded-lg text-xs transition-colors"
+                  className="w-full inline-flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border dark:border-slate-700 text-white font-semibold py-2.5 px-4 rounded-lg text-xs transition-colors"
                 >
                   <Settings2 className="w-3.5 h-3.5 text-blue-400" />
                   <span>Entrar a la Obra</span>

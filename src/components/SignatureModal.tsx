@@ -245,7 +245,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
                 onTouchStart={startDrawing}
                 onTouchMove={draw}
                 onTouchEnd={stopDrawing}
-                className="w-full h-32 bg-white rounded border border-slate-300 cursor-crosshair touch-none"
+                className="keep-light w-full h-32 bg-white rounded border border-slate-300 cursor-crosshair touch-none"
               />
             </div>
           )}
@@ -264,7 +264,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
                 />
               </label>
               {drawnImage && drawnImage.startsWith('data:image') && (
-                <div className="mt-2 border border-slate-200 rounded p-1 bg-white inline-block">
+                <div className="keep-light mt-2 border border-slate-200 rounded p-1 bg-white inline-block">
                   <img src={drawnImage} alt="Firma subida" className="h-16 max-w-full object-contain" />
                 </div>
               )}
@@ -272,7 +272,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
           )}
 
           {activeTab === 'preset' && (
-            <div className="border border-slate-200 rounded-lg p-3 bg-blue-50/50 flex flex-col items-center text-center">
+            <div className="keep-light border border-slate-200 rounded-lg p-3 bg-white flex flex-col items-center text-center">
               <span className="text-xs text-slate-600 mb-1">
                 Firma vectorizada oficial de Carlos Morelli:
               </span>
