@@ -269,6 +269,14 @@ export default function App() {
     setAppMode(mode);
   };
 
+  const handleGoToAllObras = () => {
+    setBatchExportTarget(null);
+    setSelectedCaratulaId(null);
+    setSelectedObraId(null);
+    setIsHojaResumenOpen(false);
+    setAppMode('obras');
+  };
+
   // Hydrate persisted obras & report from IndexedDB (supports large PDFs & croquis images beyond localStorage 5MB quota)
   useEffect(() => {
     let cancelled = false;
@@ -981,6 +989,7 @@ export default function App() {
       <Toolbar
         appMode={appMode}
         setAppMode={handleSetAppMode}
+        onGoToAllObras={handleGoToAllObras}
         onPrint={handlePrint}
         onExportFullBackup={handleExportFullBackup}
         onImportFullBackup={handleImportFullBackup}

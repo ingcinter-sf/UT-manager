@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CaratulaConfig,
   HojaResumenItem,
@@ -9,14 +9,25 @@ import {
 } from '../types';
 import { blankReport } from '../initialData';
 import {
+  applyImportedCroquisImagesToObras,
   applyImportedPdfsToObras,
   downloadPiezasTemplateCsv,
   exportObraControlCsv,
+  extractFilesFromDataTransfer,
+  filesToFolderItems,
+  FolderFileItem,
   formatMesRegistro,
   getNextUtForCaratula,
+  inferFolderContextFromPath,
   isPiezaEvaluada,
+  mergeParsedObraStructure,
+  parseCaratulaBaseImageFilename,
   parseCinterPdfPlanilla,
+  parseCroquisImageFilename,
+  ParsedCroquisImageMeta,
+  ParsedLogoMeta,
   ParsedPdfPlanillaResult,
+  parseLogoFilename,
   parseObraFromFile,
   parsePiezasFromFile,
   parsePiezasFromText,
@@ -42,6 +53,7 @@ import {
   FileText,
   FileUp,
   FolderKanban,
+  FolderUp,
   ImagePlus,
   Layers,
   Plus,
@@ -157,11 +169,19 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   const [confirmDeleteObraId, setConfirmDeleteObraId] = useState<string | null>(null);
   const [confirmClearPiezas, setConfirmClearPiezas] = useState(false);
   const [isImportingPdfs, setIsImportingPdfs] = useState(false);
+  const [isImportingCroquis, setIsImportingCroquis] = useState(false);
+  const [isImportingFolder, setIsImportingFolder] = useState(false);
+  const [isDraggingCroquisZone, setIsDraggingCroquisZone] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const obraFileInputRef = useRef<HTMLInputElement>(null);
   const controlFileInputRef = useRef<HTMLInputElement>(null);
   const caratulaCroquisInputRef = useRef<HTMLInputElement>(null);
+  const croquisImagesGlobalInputRef = useRef<HTMLInputElement>(null);
+  const croquisImagesObraInputRef = useRef<HTMLInputElement>(null);
+  const croquisImagesCaratulaInputRef = useRef<HTMLInputElement>(null);
+  const folderGlobalInputRef = useRef<HTMLInputElement>(null);
+  const folderObraInputRef = useRef<HTMLInputElement>(null);
   const pdfGlobalInputRef = useRef<HTMLInputElement>(null);
   const pdfObraInputRef = useRef<HTMLInputElement>(null);
   const pdfCaratulaInputRef = useRef<HTMLInputElement>(null);
@@ -173,6 +193,13 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   const selectedObra = obras.find((o) => o.id === selectedObraId) || null;
   const selectedCaratula =
     selectedObra?.caratulas.find((c) => c.id === selectedCaratulaId) || null;
+
+  useEffect(() => {
+    if (!selectedObraId) {
+      setActiveHojaId(null);
+      onHojaPreviewChange?.(false);
+    }
+  }, [selectedObraId]);
 
   const setActiveHoja = (hojaId: string | null) => {
     setActiveHojaId(hojaId);
@@ -494,6 +521,579 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     } finally {
       e.target.value = '';
       setUploadTargetCaratulaId(null);
+    }
+  };
+
+  const handleImportCroquisImages = async (
+    rawFiles: File[],
+    scope?: {
+      fixedObraId?: string;
+      fixedCaratulaId?: string;
+      fallbackObraNombre?: string;
+      fallbackCaratulaLetra?: string;
+    }
+  ) => {
+    if (rawFiles.length === 0) return;
+    const imageFiles = rawFiles.filter(
+      (f) =>
+        f.type.startsWith('image/') ||
+        /\.(png|jpe?g|webp|bmp|gif|svg)$/i.test(f.name)
+    );
+    if (imageFiles.length === 0) {
+      onNotify(
+        'Seleccione imágenes (PNG, JPG, WebP) nombradas como OBRA-CARATULA-CODIGO-CANT (ej. PAE-A-C76522-4)'
+      );
+      return;
+    }
+
+    setIsImportingCroquis(true);
+    try {
+      const parsedItems: Array<{ meta: ParsedCroquisImageMeta; imageDataUrl: string }> =
+        [];
+      const invalidNames: string[] = [];
+
+      const fbObra = scope?.fallbackObraNombre ?? selectedObra?.nombre ?? '';
+      const fbCar =
+        scope?.fallbackCaratulaLetra ??
+        selectedCaratula?.letra ??
+        selectedObra?.caratulas[0]?.letra ??
+        'A';
+
+      for (const file of imageFiles) {
+        const meta = parseCroquisImageFilename(file.name, fbObra, fbCar);
+        if (!meta) {
+          invalidNames.push(file.name);
+          continue;
+        }
+        try {
+          const imageDataUrl = await readCroquisFileAsDataUrl(file);
+          if (imageDataUrl) {
+            parsedItems.push({ meta, imageDataUrl });
+          }
+        } catch (fileErr) {
+          console.error(`Error leyendo croquis ${file.name}`, fileErr);
+        }
+      }
+
+      if (parsedItems.length === 0) {
+        onNotify(
+          invalidNames.length > 0
+            ? `No se pudo interpretar el formato en: ${invalidNames.join(', ')}`
+            : 'No se pudieron leer las imágenes de croquis seleccionadas'
+        );
+        return;
+      }
+
+      const outcome = applyImportedCroquisImagesToObras(
+        obras,
+        parsedItems,
+        blankReport,
+        scope
+      );
+      onChangeObras(outcome.updatedObras);
+
+      if (!scope?.fixedObraId && outcome.targetObraId) {
+        setSelectedObraId(outcome.targetObraId);
+        setObraDetailTab('caratulas');
+        if (outcome.targetCaratulaId) {
+          setSelectedCaratulaId(outcome.targetCaratulaId);
+        } else {
+          setSelectedCaratulaId(null);
+        }
+      } else if (scope?.fixedObraId && !scope?.fixedCaratulaId && outcome.targetCaratulaId) {
+        setSelectedCaratulaId(outcome.targetCaratulaId);
+      }
+
+      const parts: string[] = [];
+      if (outcome.addedCount > 0) parts.push(`${outcome.addedCount} pieza(s) agregada(s)`);
+      if (outcome.updatedCount > 0)
+        parts.push(`${outcome.updatedCount} croquis actualizado(s)`);
+      if (outcome.createdObras.length > 0) {
+        parts.push(`Obra creada: ${outcome.createdObras.join(', ')}`);
+      }
+      if (outcome.createdCaratulas.length > 0) {
+        parts.push(`Carátula(s): ${outcome.createdCaratulas.join(', ')}`);
+      }
+      onNotify(
+        `Croquis procesados (${parsedItems.length} img): ${parts.join(' · ') || 'Sin cambios'}`
+      );
+    } catch (err) {
+      console.error('Error importando lote de croquis por imagen', err);
+      onNotify('Error al procesar las imágenes de croquis');
+    } finally {
+      setIsImportingCroquis(false);
+    }
+  };
+
+  const handleImportFolderFiles = async (
+    rawItems: FolderFileItem[],
+    scope?: {
+      fixedObraId?: string;
+      fixedCaratulaId?: string;
+      fallbackObraNombre?: string;
+      fallbackCaratulaLetra?: string;
+    }
+  ) => {
+    const validItems = rawItems.filter(({ file, relativePath }) => {
+      const name = file.name || '';
+      if (!name || name.startsWith('.')) return false;
+      if (/^(thumbs\.db|desktop\.ini)$/i.test(name)) return false;
+      if (relativePath.includes('__MACOSX/')) return false;
+      return true;
+    });
+
+    if (validItems.length === 0) {
+      onNotify('La carpeta seleccionada no contiene archivos compatibles');
+      return;
+    }
+
+    setIsImportingFolder(true);
+    try {
+      let workingObras = [...obras];
+      const touchedObraIds = new Set<string>();
+      const touchedCaratulaIds = new Set<string>();
+      const createdObras: string[] = [];
+      const createdCaratulas: string[] = [];
+      const subtreeObraNames = new Map<string, Set<string>>();
+
+      let addedPiezasCount = 0;
+      let updatedPiezasCount = 0;
+      let baseCaratulaCroquisCount = 0;
+      let logosAssignedCount = 0;
+
+      const parsedPdfs: ParsedPdfPlanillaResult[] = [];
+      const parsedCroquisImages: Array<{ meta: ParsedCroquisImageMeta; imageDataUrl: string }> = [];
+      const caratulaBaseItems: Array<{
+        obraNombre: string;
+        obraExplicit: boolean;
+        caratulaLetra: string;
+        imageDataUrl: string;
+      }> = [];
+      const logoItems: Array<{
+        meta: ParsedLogoMeta;
+        logoDataUrl: string;
+        folderCtx: ReturnType<typeof inferFolderContextFromPath>;
+      }> = [];
+
+      const today = new Date().toLocaleDateString('es-AR', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+
+      const isImageFile = (f: File) =>
+        f.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|gif|svg)$/i.test(f.name);
+      const isPdfFile = (f: File) =>
+        f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+      const isSpreadsheetFile = (f: File) => /\.(xlsx?|csv|tsv)$/i.test(f.name);
+
+      const recordSubtreeObra = (subtreeKey: string, obraName: string) => {
+        if (!subtreeKey || !obraName) return;
+        const set = subtreeObraNames.get(subtreeKey) || new Set<string>();
+        set.add(obraName.trim().toUpperCase());
+        subtreeObraNames.set(subtreeKey, set);
+      };
+
+      // 1. Classify & read all files inside the folder
+      for (const { file, relativePath } of validItems) {
+        const folderCtx = inferFolderContextFromPath(relativePath);
+        const fbObra =
+          scope?.fallbackObraNombre ||
+          folderCtx.folderObra ||
+          selectedObra?.nombre ||
+          '';
+        const fbCar =
+          scope?.fallbackCaratulaLetra ||
+          folderCtx.folderCaratula ||
+          selectedCaratula?.letra ||
+          selectedObra?.caratulas[0]?.letra ||
+          'A';
+
+        if (isSpreadsheetFile(file)) {
+          try {
+            const parsedObra = await parseObraFromFile(file);
+            if (parsedObra) {
+              const resolvedName =
+                parsedObra.nombre && parsedObra.nombre !== 'OBRA IMPORTADA'
+                  ? parsedObra.nombre
+                  : fbObra || parsedObra.nombre;
+              const normalizedParsed: ObraItem = { ...parsedObra, nombre: resolvedName };
+
+              let targetIdx = -1;
+              if (scope?.fixedObraId) {
+                targetIdx = workingObras.findIndex((o) => o.id === scope.fixedObraId);
+              }
+              if (targetIdx === -1) {
+                targetIdx = workingObras.findIndex(
+                  (o) => o.nombre.trim().toUpperCase() === normalizedParsed.nombre.trim().toUpperCase()
+                );
+              }
+
+              if (targetIdx !== -1) {
+                const merged = mergeParsedObraStructure(workingObras[targetIdx], normalizedParsed);
+                workingObras[targetIdx] = merged;
+                touchedObraIds.add(merged.id);
+                recordSubtreeObra(folderCtx.parentSubtreeKey, merged.nombre);
+              } else {
+                workingObras = [normalizedParsed, ...workingObras];
+                touchedObraIds.add(normalizedParsed.id);
+                createdObras.push(normalizedParsed.nombre);
+                recordSubtreeObra(folderCtx.parentSubtreeKey, normalizedParsed.nombre);
+              }
+            }
+          } catch (err) {
+            console.error(`Error leyendo planilla de obra ${file.name}`, err);
+          }
+          continue;
+        }
+
+        if (isImageFile(file)) {
+          const logoMeta = parseLogoFilename(file.name);
+          if (logoMeta) {
+            try {
+              const logoDataUrl = await readClientLogoFileAsDataUrl(file);
+              logoItems.push({ meta: logoMeta, logoDataUrl, folderCtx });
+            } catch (err) {
+              console.error(`Error leyendo logo ${file.name}`, err);
+            }
+            continue;
+          }
+
+          const baseCarMeta = parseCaratulaBaseImageFilename(file.name, fbObra);
+          if (baseCarMeta) {
+            try {
+              const imageDataUrl = await readCroquisFileAsDataUrl(file);
+              if (imageDataUrl) {
+                caratulaBaseItems.push({ ...baseCarMeta, imageDataUrl });
+                if (baseCarMeta.obraNombre) {
+                  recordSubtreeObra(folderCtx.parentSubtreeKey, baseCarMeta.obraNombre);
+                }
+              }
+            } catch (err) {
+              console.error(`Error leyendo carátula base ${file.name}`, err);
+            }
+            continue;
+          }
+
+          const croquisMeta = parseCroquisImageFilename(file.name, fbObra, fbCar);
+          if (croquisMeta) {
+            try {
+              const imageDataUrl = await readCroquisFileAsDataUrl(file);
+              if (imageDataUrl) {
+                parsedCroquisImages.push({ meta: croquisMeta, imageDataUrl });
+                if (croquisMeta.obraNombre) {
+                  recordSubtreeObra(folderCtx.parentSubtreeKey, croquisMeta.obraNombre);
+                }
+              }
+            } catch (err) {
+              console.error(`Error leyendo croquis ${file.name}`, err);
+            }
+          }
+          continue;
+        }
+
+        if (isPdfFile(file)) {
+          const baseCarMeta = parseCaratulaBaseImageFilename(file.name, fbObra);
+          if (baseCarMeta) {
+            try {
+              const imageDataUrl = await readCroquisFileAsDataUrl(file);
+              if (imageDataUrl) {
+                caratulaBaseItems.push({ ...baseCarMeta, imageDataUrl });
+                if (baseCarMeta.obraNombre) {
+                  recordSubtreeObra(folderCtx.parentSubtreeKey, baseCarMeta.obraNombre);
+                }
+              }
+            } catch (err) {
+              console.error(`Error leyendo PDF de carátula ${file.name}`, err);
+            }
+            continue;
+          }
+
+          try {
+            const pdfRes = await parseCinterPdfPlanilla(file, blankReport);
+            if (pdfRes && (pdfRes.identificacionPieza || pdfRes.ensayoNumero)) {
+              const normalizedRes: ParsedPdfPlanillaResult = {
+                ...pdfRes,
+                obra: pdfRes.obra || fbObra,
+                caratula: pdfRes.caratula || fbCar,
+              };
+              parsedPdfs.push(normalizedRes);
+              if (normalizedRes.obra) {
+                recordSubtreeObra(folderCtx.parentSubtreeKey, normalizedRes.obra);
+              }
+              continue;
+            }
+          } catch (err) {
+            console.error(`Error leyendo planilla PDF ${file.name}`, err);
+          }
+
+          // Fallback: PDF could be a 1-page croquis named obra-caratula-codigo-cant.pdf
+          const croquisPdfMeta = parseCroquisImageFilename(file.name, fbObra, fbCar);
+          if (croquisPdfMeta) {
+            try {
+              const imageDataUrl = await readCroquisFileAsDataUrl(file);
+              if (imageDataUrl) {
+                parsedCroquisImages.push({ meta: croquisPdfMeta, imageDataUrl });
+                if (croquisPdfMeta.obraNombre) {
+                  recordSubtreeObra(folderCtx.parentSubtreeKey, croquisPdfMeta.obraNombre);
+                }
+              }
+            } catch (err) {
+              console.error(`Error leyendo croquis PDF ${file.name}`, err);
+            }
+          }
+        }
+      }
+
+      // 2. Apply parsed PDFs
+      if (parsedPdfs.length > 0) {
+        const pdfOutcome = applyImportedPdfsToObras(workingObras, parsedPdfs, scope);
+        workingObras = pdfOutcome.updatedObras;
+        addedPiezasCount += pdfOutcome.addedCount;
+        updatedPiezasCount += pdfOutcome.updatedCount;
+        createdObras.push(...pdfOutcome.createdObras);
+        createdCaratulas.push(...pdfOutcome.createdCaratulas);
+        if (pdfOutcome.targetObraId) touchedObraIds.add(pdfOutcome.targetObraId);
+        if (pdfOutcome.targetCaratulaId) touchedCaratulaIds.add(pdfOutcome.targetCaratulaId);
+        for (const p of parsedPdfs) {
+          const match = workingObras.find(
+            (o) => o.nombre.trim().toUpperCase() === (p.obra || '').trim().toUpperCase()
+          );
+          if (match) touchedObraIds.add(match.id);
+        }
+      }
+
+      // 3. Apply parsed Croquis images (and 1-page croquis PDFs)
+      if (parsedCroquisImages.length > 0) {
+        const croquisOutcome = applyImportedCroquisImagesToObras(
+          workingObras,
+          parsedCroquisImages,
+          blankReport,
+          scope
+        );
+        workingObras = croquisOutcome.updatedObras;
+        addedPiezasCount += croquisOutcome.addedCount;
+        updatedPiezasCount += croquisOutcome.updatedCount;
+        createdObras.push(...croquisOutcome.createdObras);
+        createdCaratulas.push(...croquisOutcome.createdCaratulas);
+        if (croquisOutcome.targetObraId) touchedObraIds.add(croquisOutcome.targetObraId);
+        if (croquisOutcome.targetCaratulaId) touchedCaratulaIds.add(croquisOutcome.targetCaratulaId);
+        for (const item of parsedCroquisImages) {
+          const match = workingObras.find(
+            (o) =>
+              o.nombre.trim().toUpperCase() ===
+              (item.meta.obraNombre || '').trim().toUpperCase()
+          );
+          if (match) touchedObraIds.add(match.id);
+        }
+      }
+
+      // 4. Apply explicit base carátula croquis (e.g. caratula-A.png / plano-B.pdf)
+      for (const baseCar of caratulaBaseItems) {
+        let obraIdx = -1;
+        if (scope?.fixedObraId && !baseCar.obraExplicit) {
+          obraIdx = workingObras.findIndex((o) => o.id === scope.fixedObraId);
+        }
+        if (obraIdx === -1 && baseCar.obraNombre) {
+          obraIdx = workingObras.findIndex(
+            (o) => o.nombre.trim().toUpperCase() === baseCar.obraNombre.trim().toUpperCase()
+          );
+        }
+        if (obraIdx === -1 && touchedObraIds.size === 1) {
+          const onlyId = Array.from(touchedObraIds)[0];
+          obraIdx = workingObras.findIndex((o) => o.id === onlyId);
+        }
+        if (obraIdx === -1) {
+          const obraName = baseCar.obraNombre || 'OBRA IMPORTADA';
+          const newObra: ObraItem = {
+            id: `obra-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            nombre: obraName,
+            estado: 'EN_PROCESO',
+            fechaCreacion: today,
+            caratulas: [],
+            hojasResumen: [],
+          };
+          workingObras = [newObra, ...workingObras];
+          obraIdx = 0;
+          createdObras.push(obraName);
+        }
+
+        const targetObra = workingObras[obraIdx];
+        touchedObraIds.add(targetObra.id);
+        const nextCaratulas = [...targetObra.caratulas];
+        let carIdx = nextCaratulas.findIndex(
+          (c) => c.letra.trim().toUpperCase() === baseCar.caratulaLetra
+        );
+        if (carIdx === -1) {
+          const isEmpalme = baseCar.caratulaLetra === 'B';
+          const newCar: CaratulaConfig = {
+            id: `car-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            letra: baseCar.caratulaLetra,
+            titulo:
+              baseCar.caratulaLetra === 'A'
+                ? 'Cordones con soldadura P.C.'
+                : isEmpalme
+                ? 'Empalme a tope'
+                : `Alcance Carátula ${baseCar.caratulaLetra}`,
+            cordonesSoldaduraPC: !isEmpalme,
+            empalmeATope: isEmpalme,
+            croquisPiezaTipo: 'custom',
+            croquisCustomImage: baseCar.imageDataUrl,
+            numeroDetalles: isEmpalme ? 2 : 4,
+            piezas: [],
+          };
+          nextCaratulas.push(newCar);
+          carIdx = nextCaratulas.length - 1;
+          createdCaratulas.push(`${targetObra.nombre}-${baseCar.caratulaLetra}`);
+        } else {
+          nextCaratulas[carIdx] = {
+            ...nextCaratulas[carIdx],
+            croquisPiezaTipo: 'custom',
+            croquisCustomImage: baseCar.imageDataUrl,
+          };
+        }
+        touchedCaratulaIds.add(nextCaratulas[carIdx].id);
+        workingObras[obraIdx] = { ...targetObra, caratulas: nextCaratulas };
+        baseCaratulaCroquisCount++;
+      }
+
+      // 5. Automatically assign recognized "logo" files to their corresponding Obra
+      for (const { meta, logoDataUrl, folderCtx } of logoItems) {
+        let obraIdx = -1;
+
+        if (meta.explicitObraNombre) {
+          obraIdx = workingObras.findIndex(
+            (o) => o.nombre.trim().toUpperCase() === meta.explicitObraNombre
+          );
+          if (obraIdx === -1) {
+            const newObra: ObraItem = {
+              id: `obra-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              nombre: meta.explicitObraNombre,
+              estado: 'PLANIFICACION',
+              fechaCreacion: today,
+              clienteLogo: logoDataUrl,
+              caratulas: [],
+              hojasResumen: [],
+            };
+            workingObras = [newObra, ...workingObras];
+            touchedObraIds.add(newObra.id);
+            createdObras.push(newObra.nombre);
+            logosAssignedCount++;
+            continue;
+          }
+        }
+
+        if (obraIdx === -1 && scope?.fixedObraId) {
+          obraIdx = workingObras.findIndex((o) => o.id === scope.fixedObraId);
+        }
+
+        if (obraIdx === -1 && folderCtx.folderObra) {
+          obraIdx = workingObras.findIndex(
+            (o) => o.nombre.trim().toUpperCase() === folderCtx.folderObra
+          );
+        }
+
+        if (obraIdx === -1 && folderCtx.parentSubtreeKey) {
+          const siblingObras = subtreeObraNames.get(folderCtx.parentSubtreeKey);
+          if (siblingObras && siblingObras.size === 1) {
+            const siblingName = Array.from(siblingObras)[0];
+            obraIdx = workingObras.findIndex(
+              (o) => o.nombre.trim().toUpperCase() === siblingName
+            );
+          }
+        }
+
+        if (obraIdx === -1 && touchedObraIds.size === 1) {
+          const onlyId = Array.from(touchedObraIds)[0];
+          obraIdx = workingObras.findIndex((o) => o.id === onlyId);
+        }
+
+        if (obraIdx === -1 && folderCtx.folderObra) {
+          const newObra: ObraItem = {
+            id: `obra-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            nombre: folderCtx.folderObra,
+            estado: 'PLANIFICACION',
+            fechaCreacion: today,
+            clienteLogo: logoDataUrl,
+            caratulas: [],
+            hojasResumen: [],
+          };
+          workingObras = [newObra, ...workingObras];
+          touchedObraIds.add(newObra.id);
+          createdObras.push(newObra.nombre);
+          logosAssignedCount++;
+          continue;
+        }
+
+        if (obraIdx !== -1) {
+          workingObras[obraIdx] = {
+            ...workingObras[obraIdx],
+            clienteLogo: logoDataUrl,
+          };
+          touchedObraIds.add(workingObras[obraIdx].id);
+          logosAssignedCount++;
+        }
+      }
+
+      const uniqueCreatedObras = Array.from(new Set(createdObras));
+      const uniqueCreatedCaratulas = Array.from(new Set(createdCaratulas));
+
+      if (
+        addedPiezasCount === 0 &&
+        updatedPiezasCount === 0 &&
+        baseCaratulaCroquisCount === 0 &&
+        logosAssignedCount === 0 &&
+        uniqueCreatedObras.length === 0 &&
+        uniqueCreatedCaratulas.length === 0 &&
+        touchedObraIds.size === 0
+      ) {
+        onNotify(
+          'No se reconocieron croquis (obra-caratula-codigo-cant), carátulas, PDFs ni archivo "logo" en la carpeta'
+        );
+        return;
+      }
+
+      onChangeObras(workingObras);
+
+      // Navigate into the Obra if only one Obra was affected (otherwise remain on Nivel 1 showing all Obras)
+      if (!scope?.fixedObraId && touchedObraIds.size === 1) {
+        const onlyObraId = Array.from(touchedObraIds)[0];
+        setSelectedObraId(onlyObraId);
+        setObraDetailTab('caratulas');
+        if (touchedCaratulaIds.size === 1) {
+          setSelectedCaratulaId(Array.from(touchedCaratulaIds)[0]);
+        } else {
+          setSelectedCaratulaId(null);
+        }
+      } else if (scope?.fixedObraId && !scope?.fixedCaratulaId && touchedCaratulaIds.size === 1) {
+        setSelectedCaratulaId(Array.from(touchedCaratulaIds)[0]);
+      }
+
+      const summaryParts: string[] = [];
+      if (uniqueCreatedObras.length > 0) {
+        summaryParts.push(`${uniqueCreatedObras.length} obra(s) creada(s)`);
+      }
+      if (uniqueCreatedCaratulas.length > 0) {
+        summaryParts.push(`${uniqueCreatedCaratulas.length} carátula(s)`);
+      }
+      if (addedPiezasCount > 0) {
+        summaryParts.push(`${addedPiezasCount} pieza(s) agregada(s)`);
+      }
+      if (updatedPiezasCount > 0) {
+        summaryParts.push(`${updatedPiezasCount} croquis actualizado(s)`);
+      }
+      if (baseCaratulaCroquisCount > 0) {
+        summaryParts.push(`${baseCaratulaCroquisCount} plano(s) de carátula`);
+      }
+      if (logosAssignedCount > 0) {
+        summaryParts.push(`${logosAssignedCount} logo(s) ubicado(s)`);
+      }
+      onNotify(`Carpeta procesada: ${summaryParts.join(' · ') || 'Datos actualizados'}`);
+    } catch (err) {
+      console.error('Error importando carpeta completa', err);
+      onNotify('Error al procesar los archivos de la carpeta seleccionada');
+    } finally {
+      setIsImportingFolder(false);
     }
   };
 
@@ -929,18 +1529,88 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         </div>
 
         {/* Carga Manual o Desde Archivo */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 card-relief">
+        <div
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types?.includes('Files')) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+              if (!isDraggingCroquisZone) setIsDraggingCroquisZone(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              setIsDraggingCroquisZone(false);
+            }
+          }}
+          onDrop={async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDraggingCroquisZone(false);
+            const droppedItems = await extractFilesFromDataTransfer(e.dataTransfer);
+            if (droppedItems.length > 0) {
+              await handleImportFolderFiles(droppedItems, {
+                fixedObraId: selectedObra.id,
+                fixedCaratulaId: selectedCaratula.id,
+                fallbackObraNombre: selectedObra.nombre,
+                fallbackCaratulaLetra: selectedCaratula.letra,
+              });
+            }
+          }}
+          className={`rounded-xl p-5 space-y-4 card-relief transition-colors ${
+            isDraggingCroquisZone
+              ? 'bg-emerald-50/60 border-2 border-dashed border-emerald-500 ring-2 ring-emerald-200'
+              : 'bg-white border border-slate-200'
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
                 Configurar Lista de Piezas a Ensayar
               </h3>
               <p className="text-xs text-slate-500">
-                Agregue piezas manualmente, importe una lista (Excel/CSV) o suba planillas PDF de CINTER.
+                Agregue piezas manualmente, importe Excel/CSV, PDF o arrastre imágenes de croquis (formato{' '}
+                <span className="font-mono font-semibold text-slate-700">
+                  {selectedObra.nombre}-{selectedCaratula.letra}-C76522
+                </span>{' '}
+                o{' '}
+                <span className="font-mono font-semibold text-slate-700">
+                  {selectedObra.nombre}-{selectedCaratula.letra}-C76522-4
+                </span>
+                ).
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isImportingCroquis}
+                onClick={() => croquisImagesCaratulaInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                title="Importar imágenes de croquis (formato obra-caratula-codigopieza-cant)"
+              >
+                <ImagePlus className="w-3.5 h-3.5" />
+                <span>{isImportingCroquis ? 'Leyendo Img...' : 'Importar Croquis (Img)'}</span>
+              </button>
+              <input
+                ref={croquisImagesCaratulaInputRef}
+                type="file"
+                accept="image/*,.png,.jpg,.jpeg,.webp,.bmp"
+                multiple
+                className="hidden"
+                onChange={async (e) => {
+                  const files = Array.from(e.target.files || []);
+                  e.target.value = '';
+                  if (files.length > 0) {
+                    await handleImportCroquisImages(files, {
+                      fixedObraId: selectedObra.id,
+                      fixedCaratulaId: selectedCaratula.id,
+                      fallbackObraNombre: selectedObra.nombre,
+                      fallbackCaratulaLetra: selectedCaratula.letra,
+                    });
+                  }
+                }}
+              />
+
               <button
                 type="button"
                 disabled={isImportingPdfs}
@@ -1364,7 +2034,18 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                           />
                         </td>
                         <td className="py-3 px-4 font-bold text-slate-900">
-                          {pieza.identificacion}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{pieza.identificacion}</span>
+                            {pieza.reportData?.croquisCustomImage && (
+                              <span
+                                title="Esta pieza ya tiene su imagen de croquis asignada"
+                                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5"
+                              >
+                                <ImagePlus className="w-2.5 h-2.5" />
+                                <span>Croquis</span>
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-slate-600">{pieza.descripcion}</td>
                         <td className="py-3 px-4 text-slate-600">
@@ -1621,6 +2302,62 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
             {obraDetailTab === 'caratulas' ? (
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isImportingFolder}
+                  onClick={() => folderObraInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap shrink-0 shadow-xs"
+                  title="Seleccionar una carpeta entera para reconocer croquis, carátulas y archivo logo de esta obra"
+                >
+                  <FolderUp className="w-4 h-4" />
+                  <span>{isImportingFolder ? 'Procesando...' : 'Importar Carpeta'}</span>
+                </button>
+                <input
+                  ref={folderObraInputRef}
+                  type="file"
+                  {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+                  multiple
+                  className="hidden"
+                  onChange={async (e) => {
+                    const files = Array.from(e.target.files || []);
+                    e.target.value = '';
+                    if (files.length > 0) {
+                      await handleImportFolderFiles(filesToFolderItems(files), {
+                        fixedObraId: selectedObra.id,
+                        fallbackObraNombre: selectedObra.nombre,
+                      });
+                    }
+                  }}
+                />
+
+                <button
+                  type="button"
+                  disabled={isImportingCroquis}
+                  onClick={() => croquisImagesObraInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 text-emerald-800 text-xs font-semibold whitespace-nowrap shrink-0"
+                  title="Importar imágenes de croquis (formato obra-caratula-codigopieza-cant)"
+                >
+                  <ImagePlus className="w-4 h-4 text-emerald-600" />
+                  <span>{isImportingCroquis ? 'Leyendo Img...' : 'Importar Croquis (Img)'}</span>
+                </button>
+                <input
+                  ref={croquisImagesObraInputRef}
+                  type="file"
+                  accept="image/*,.png,.jpg,.jpeg,.webp,.bmp"
+                  multiple
+                  className="hidden"
+                  onChange={async (e) => {
+                    const files = Array.from(e.target.files || []);
+                    e.target.value = '';
+                    if (files.length > 0) {
+                      await handleImportCroquisImages(files, {
+                        fixedObraId: selectedObra.id,
+                        fallbackObraNombre: selectedObra.nombre,
+                      });
+                    }
+                  }}
+                />
+
                 <button
                   type="button"
                   disabled={isImportingPdfs}
@@ -2021,6 +2758,77 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         {/* TAB 1: CARÁTULAS Y PIEZAS */}
         {obraDetailTab === 'caratulas' && (
           <>
+            {/* Drag & Drop Banner for Croquis Images */}
+            <div
+              onDragOver={(e) => {
+                if (e.dataTransfer?.types?.includes('Files')) {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'copy';
+                  if (!isDraggingCroquisZone) setIsDraggingCroquisZone(true);
+                }
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                  setIsDraggingCroquisZone(false);
+                }
+              }}
+              onDrop={async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDraggingCroquisZone(false);
+                const droppedItems = await extractFilesFromDataTransfer(e.dataTransfer);
+                if (droppedItems.length > 0) {
+                  await handleImportFolderFiles(droppedItems, {
+                    fixedObraId: selectedObra.id,
+                    fallbackObraNombre: selectedObra.nombre,
+                  });
+                }
+              }}
+              onClick={() => folderObraInputRef.current?.click()}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  folderObraInputRef.current?.click();
+                }
+              }}
+              className={`rounded-xl border-2 border-dashed px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2 cursor-pointer transition-colors ${
+                isDraggingCroquisZone
+                  ? 'border-emerald-500 bg-emerald-50/70 text-emerald-900'
+                  : 'border-slate-300 bg-white hover:border-emerald-400 hover:bg-emerald-50/30 text-slate-600'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <FolderUp className="w-4 h-4 text-teal-600 shrink-0" />
+                <span>
+                  <strong className="text-slate-800">
+                    Carga por carpeta o imágenes:
+                  </strong>{' '}
+                  arrastrá una carpeta entera (subcarpetas por carátula, archivo{' '}
+                  <span className="font-mono font-semibold text-slate-800">logo</span> y croquis) o imágenes{' '}
+                  <span className="font-mono font-semibold text-slate-800">
+                    {selectedObra.nombre}-A-C76522-4
+                  </span>
+                  .
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[11px] font-semibold text-teal-700">
+                  {isImportingFolder ? 'Procesando carpeta...' : 'Seleccionar carpeta'}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    croquisImagesObraInputRef.current?.click();
+                  }}
+                  className="text-[11px] font-semibold text-emerald-700 hover:underline px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200"
+                >
+                  {isImportingCroquis ? 'Procesando...' : 'Solo imágenes'}
+                </button>
+              </div>
+            </div>
             {/* Add Carátula Form */}
             {showNewCaratulaForm && (
               <form
@@ -2351,6 +3159,56 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            disabled={isImportingFolder}
+            onClick={() => folderGlobalInputRef.current?.click()}
+            className="inline-flex items-center gap-2 bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 shadow-xs"
+            title="Seleccionar una carpeta entera para reconocer automáticamente obras, carátulas, croquis, PDFs y el archivo logo"
+          >
+            <FolderUp className="w-4 h-4" />
+            <span>{isImportingFolder ? 'Procesando carpeta...' : '+ Importar Carpeta'}</span>
+          </button>
+          <input
+            ref={folderGlobalInputRef}
+            type="file"
+            {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+            multiple
+            className="hidden"
+            onChange={async (e) => {
+              const files = Array.from(e.target.files || []);
+              e.target.value = '';
+              if (files.length > 0) {
+                await handleImportFolderFiles(filesToFolderItems(files));
+              }
+            }}
+          />
+
+          <button
+            type="button"
+            disabled={isImportingCroquis}
+            onClick={() => croquisImagesGlobalInputRef.current?.click()}
+            className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 shadow-xs"
+            title="Subir imágenes de croquis con formato obra-caratula-codigopieza-cant (ej. PAE-A-C76522-4) para crear/vincular Obra, Carátula, Piezas y Croquis"
+          >
+            <ImagePlus className="w-4 h-4" />
+            <span>{isImportingCroquis ? 'Leyendo Img...' : '+ Importar Croquis (Img)'}</span>
+          </button>
+          <input
+            ref={croquisImagesGlobalInputRef}
+            type="file"
+            accept="image/*,.png,.jpg,.jpeg,.webp,.bmp"
+            multiple
+            className="hidden"
+            onChange={async (e) => {
+              const files = Array.from(e.target.files || []);
+              e.target.value = '';
+              if (files.length > 0) {
+                await handleImportCroquisImages(files);
+              }
+            }}
+          />
+
+          <button
+            type="button"
             disabled={isImportingPdfs}
             onClick={() => pdfGlobalInputRef.current?.click()}
             className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 shadow-xs"
@@ -2392,6 +3250,75 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           >
             <Plus className="w-4 h-4" />
             <span>Nueva Obra</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Global Drag & Drop Banner for Entire Folders or Croquis Images */}
+      <div
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            if (!isDraggingCroquisZone) setIsDraggingCroquisZone(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setIsDraggingCroquisZone(false);
+          }
+        }}
+        onDrop={async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setIsDraggingCroquisZone(false);
+          const droppedItems = await extractFilesFromDataTransfer(e.dataTransfer);
+          if (droppedItems.length > 0) {
+            await handleImportFolderFiles(droppedItems);
+          }
+        }}
+        onClick={() => folderGlobalInputRef.current?.click()}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            folderGlobalInputRef.current?.click();
+          }
+        }}
+        className={`rounded-xl border-2 border-dashed px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2 cursor-pointer transition-colors ${
+          isDraggingCroquisZone
+            ? 'border-teal-500 bg-teal-50/70 text-teal-900'
+            : 'border-slate-300 bg-white hover:border-teal-400 hover:bg-teal-50/25 text-slate-600'
+        }`}
+      >
+        <div className="flex items-center gap-2.5">
+          <FolderUp className="w-4 h-4 text-teal-600 shrink-0" />
+          <span>
+            <strong className="text-slate-800">
+              Importación automática de carpeta o croquis:
+            </strong>{' '}
+            arrastrá o seleccioná una carpeta entera (reconoce croquis{' '}
+            <span className="font-mono font-semibold text-slate-800">
+              obra-caratula-codigopieza-cant
+            </span>
+            , subcarpetas de carátulas, PDFs y el archivo{' '}
+            <span className="font-mono font-semibold text-slate-800">logo</span>).
+          </span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[11px] font-semibold text-teal-700">
+            {isImportingFolder ? 'Procesando carpeta...' : 'Seleccionar carpeta'}
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              croquisImagesGlobalInputRef.current?.click();
+            }}
+            className="text-[11px] font-semibold text-emerald-700 hover:underline px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200"
+          >
+            {isImportingCroquis ? 'Procesando...' : 'Solo imágenes'}
           </button>
         </div>
       </div>
@@ -2585,9 +3512,22 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                   e.preventDefault();
                   e.stopPropagation();
                   setDragOverObraId(null);
-                  const file = e.dataTransfer?.files?.[0];
-                  if (file) {
-                    await handleAssignObraLogo(obra.id, file);
+                  const droppedItems = await extractFilesFromDataTransfer(e.dataTransfer);
+                  if (droppedItems.length === 1 && !droppedItems[0].relativePath.includes('/')) {
+                    const single = droppedItems[0].file;
+                    if (
+                      single.type.startsWith('image/') ||
+                      /\.(png|jpe?g|webp|bmp|gif|svg)$/i.test(single.name)
+                    ) {
+                      await handleAssignObraLogo(obra.id, single);
+                      return;
+                    }
+                  }
+                  if (droppedItems.length > 0) {
+                    await handleImportFolderFiles(droppedItems, {
+                      fixedObraId: obra.id,
+                      fallbackObraNombre: obra.nombre,
+                    });
                   }
                 }}
                 className={`relative rounded-xl p-5 flex flex-col justify-between space-y-4 card-float ${

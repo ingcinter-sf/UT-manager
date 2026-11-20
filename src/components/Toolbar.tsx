@@ -25,6 +25,7 @@ export type MainAppMode = 'obras' | 'cards' | 'preview' | 'split';
 interface ToolbarProps {
   appMode: MainAppMode;
   setAppMode: (mode: MainAppMode) => void;
+  onGoToAllObras?: () => void;
   onPrint: () => void;
   onExportFullBackup: () => void;
   onImportFullBackup: (fileContent: string) => void;
@@ -41,6 +42,7 @@ interface ToolbarProps {
 export const Toolbar: React.FC<ToolbarProps> = ({
   appMode,
   setAppMode,
+  onGoToAllObras,
   onPrint,
   onExportFullBackup,
   onImportFullBackup,
@@ -148,7 +150,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         <div className="flex flex-wrap items-center bg-slate-800 p-0.5 rounded-xl border border-slate-700 text-xs shadow-inner gap-0.5">
           <button
             type="button"
-            onClick={() => setAppMode('obras')}
+            onClick={() => (onGoToAllObras ? onGoToAllObras() : setAppMode('obras'))}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
               appMode === 'obras'
                 ? 'bg-blue-600 text-white shadow'

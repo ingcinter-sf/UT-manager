@@ -102,18 +102,23 @@ export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
         el.onerror = () => reject(new Error('No se pudo decodificar la imagen'));
         el.src = rawDataUrl;
       });
+      const srcW = img.naturalWidth || img.width;
+      const srcH = img.naturalHeight || img.height;
+      const maxDim = 1600;
+      const scale = srcW > 0 && srcH > 0 ? Math.min(1, maxDim / Math.max(srcW, srcH)) : 1;
+      const targetW = Math.max(1, Math.round(srcW * scale));
+      const targetH = Math.max(1, Math.round(srcH * scale));
+
       const canvas = document.createElement('canvas');
-      canvas.width = img.naturalWidth || img.width;
-      canvas.height = img.naturalHeight || img.height;
+      canvas.width = targetW;
+      canvas.height = targetH;
       const ctx = canvas.getContext('2d');
       if (ctx && canvas.width > 80 && canvas.height > 80) {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0);
-        const cleaned = cleanCroquisImageCanvas(ctx, 0, 0, canvas.width, canvas.height);
-        if (cleaned) {
-          return canvasToCompactDataUrl(canvas);
-        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        cleanCroquisImageCanvas(ctx, 0, 0, canvas.width, canvas.height);
+        return canvasToCompactDataUrl(canvas);
       }
     } catch {
       // Fallback to raw image data URL if canvas processing fails
@@ -3104,4 +3109,665 @@ export const applyImportedPdfsToObras = (
       touchedCaratulaIds.size === 1 ? Array.from(touchedCaratulaIds)[0] : null,
   };
 };
+
+export interface ParsedCroquisImageMeta {
+  obraNombre: string;
+  obraExplicit: boolean;
+  caratulaLetra: string;
+  caratulaExplicit: boolean;
+  baseCode: string;
+  count: number;
+  identificaciones: string[];
+}
+
+export const parseCroquisImageFilename = (
+  filename: string,
+  fallbackObra = '',
+  fallbackCaratula = 'A'
+): ParsedCroquisImageMeta | null => {
+  const rawStem = filename.replace(/\.[^/.]+$/, '').trim();
+  if (!rawStem) return null;
+
+  const parts = rawStem
+    .split(/\s*-\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+
+  const isSingleLetter = (s: string) => /^[A-Za-z]$/.test(s);
+  const parseQty = (s: string): number | null => {
+    const m = s.match(/^[xX]?(\d{1,3})$/);
+    if (!m) return null;
+    const n = parseInt(m[1], 10);
+    return !isNaN(n) && n >= 1 && n <= 200 ? n : null;
+  };
+
+  let obraNombre = fallbackObra.trim().toUpperCase();
+  let obraExplicit = false;
+  let caratulaLetra = (fallbackCaratula || 'A').trim().toUpperCase() || 'A';
+  let caratulaExplicit = false;
+  let codeAndQtyParts: string[] = [];
+
+  if (parts.length >= 3) {
+    // Prefer "obra-caratula-codigopieza(-cant)" when a middle token (index 1..len-2) is a single-letter carátula,
+    // UNLESS it's strictly 3 parts starting with single-letter carátula + codigo + quantity (e.g. "A-C76522-4").
+    const isCarCodeQty =
+      parts.length === 3 &&
+      isSingleLetter(parts[0]) &&
+      !isSingleLetter(parts[1]) &&
+      parseQty(parts[2]) !== null;
+
+    if (isCarCodeQty) {
+      caratulaLetra = parts[0].toUpperCase();
+      caratulaExplicit = true;
+      codeAndQtyParts = [parts[1], parts[2]];
+    } else {
+      let carIdx = -1;
+      // Check standard position index 1 first (obra-caratula-...), then scan left-to-right if obra had hyphens
+      if (isSingleLetter(parts[1])) {
+        carIdx = 1;
+      } else {
+        for (let i = 2; i <= parts.length - 2; i++) {
+          if (isSingleLetter(parts[i])) {
+            carIdx = i;
+            break;
+          }
+        }
+      }
+
+      if (carIdx !== -1) {
+        const parsedObra = parts.slice(0, carIdx).join('-').trim().toUpperCase();
+        if (parsedObra) {
+          obraNombre = parsedObra;
+          obraExplicit = true;
+        }
+        caratulaLetra = parts[carIdx].toUpperCase();
+        caratulaExplicit = true;
+        codeAndQtyParts = parts.slice(carIdx + 1);
+      } else if (isSingleLetter(parts[0])) {
+        caratulaLetra = parts[0].toUpperCase();
+        caratulaExplicit = true;
+        codeAndQtyParts = parts.slice(1);
+      } else {
+        // Fallback: treat first segment as obra, second as carátula if <= 2 chars, rest as code/qty
+        obraNombre = parts[0].toUpperCase();
+        obraExplicit = true;
+        if (parts[1].length <= 2 && /^[A-Za-z0-9]+$/.test(parts[1])) {
+          caratulaLetra = parts[1].toUpperCase();
+          caratulaExplicit = true;
+          codeAndQtyParts = parts.slice(2);
+        } else {
+          codeAndQtyParts = parts.slice(1);
+        }
+      }
+    }
+  } else if (parts.length === 2) {
+    if (isSingleLetter(parts[0]) && parseQty(parts[1]) === null) {
+      caratulaLetra = parts[0].toUpperCase();
+      caratulaExplicit = true;
+      codeAndQtyParts = [parts[1]];
+    } else {
+      codeAndQtyParts = parts;
+    }
+  } else {
+    codeAndQtyParts = parts;
+  }
+
+  if (codeAndQtyParts.length === 0) return null;
+
+  let count = 1;
+  let baseParts = codeAndQtyParts;
+  if (codeAndQtyParts.length >= 2) {
+    const maybeQty = parseQty(codeAndQtyParts[codeAndQtyParts.length - 1]);
+    if (maybeQty !== null) {
+      count = maybeQty;
+      baseParts = codeAndQtyParts.slice(0, -1);
+    }
+  }
+
+  let rawBase = baseParts.join('-').trim();
+  if (!rawBase) return null;
+
+  // Support trailing "C76522_4" or "C76522 x4" inside the piece segment when not separated by hyphen
+  if (count === 1) {
+    const inlineQty = rawBase.match(/^(.+?)(?:[_\s]+[xX]?|\s*[xX])(\d{1,3})$/);
+    if (inlineQty) {
+      const n = parseInt(inlineQty[2], 10);
+      if (!isNaN(n) && n >= 1 && n <= 200 && inlineQty[1].trim()) {
+        rawBase = inlineQty[1].trim();
+        count = n;
+      }
+    }
+  }
+
+  // If code already specifies "/N", preserve as a single explicit piece
+  if (/\/\d+$/.test(rawBase)) {
+    const cleanIdent = rawBase.replace(/\s+/g, '').toUpperCase();
+    return {
+      obraNombre,
+      obraExplicit,
+      caratulaLetra,
+      caratulaExplicit,
+      baseCode: cleanIdent.replace(/\/\d+$/, ''),
+      count: 1,
+      identificaciones: [cleanIdent],
+    };
+  }
+
+  const normalizedBase = rawBase.replace(/\s+/g, '').toUpperCase();
+  if (!normalizedBase) return null;
+
+  const identificaciones = Array.from(
+    { length: count },
+    (_, idx) => `${normalizedBase}/${idx + 1}`
+  );
+
+  return {
+    obraNombre,
+    obraExplicit,
+    caratulaLetra,
+    caratulaExplicit,
+    baseCode: normalizedBase,
+    count,
+    identificaciones,
+  };
+};
+
+export interface BatchCroquisImageImportOutcome {
+  updatedObras: ObraItem[];
+  addedCount: number;
+  updatedCount: number;
+  createdObras: string[];
+  createdCaratulas: string[];
+  targetObraId: string | null;
+  targetCaratulaId: string | null;
+}
+
+export const applyImportedCroquisImagesToObras = (
+  currentObras: ObraItem[],
+  items: Array<{ meta: ParsedCroquisImageMeta; imageDataUrl: string }>,
+  baseBlankReport: ReportData,
+  options?: {
+    fixedObraId?: string;
+    fixedCaratulaId?: string;
+  }
+): BatchCroquisImageImportOutcome => {
+  let nextObras = [...currentObras];
+  let addedCount = 0;
+  let updatedCount = 0;
+  const createdObras: string[] = [];
+  const createdCaratulas: string[] = [];
+  const touchedObraIds = new Set<string>();
+  const touchedCaratulaIds = new Set<string>();
+
+  const today = new Date().toLocaleDateString('es-AR', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+
+  for (const item of items) {
+    const { meta, imageDataUrl } = item;
+
+    // 1. Resolve target Obra
+    let obraIdx = -1;
+    if (options?.fixedObraId && !meta.obraExplicit) {
+      obraIdx = nextObras.findIndex((o) => o.id === options.fixedObraId);
+    }
+    if (obraIdx === -1 && meta.obraNombre) {
+      obraIdx = nextObras.findIndex(
+        (o) => o.nombre.trim().toUpperCase() === meta.obraNombre.trim().toUpperCase()
+      );
+    }
+    if (obraIdx === -1 && options?.fixedObraId && !meta.obraNombre) {
+      obraIdx = nextObras.findIndex((o) => o.id === options.fixedObraId);
+    }
+    if (obraIdx === -1) {
+      const obraName = meta.obraNombre || 'OBRA IMPORTADA';
+      const newObra: ObraItem = {
+        id: `obra-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        nombre: obraName,
+        estado: 'EN_PROCESO',
+        fechaCreacion: today,
+        caratulas: [],
+        hojasResumen: [],
+      };
+      nextObras = [newObra, ...nextObras];
+      obraIdx = 0;
+      createdObras.push(obraName);
+    }
+
+    const targetObra = nextObras[obraIdx];
+    touchedObraIds.add(targetObra.id);
+    const nextCaratulas = [...targetObra.caratulas];
+
+    // 2. Resolve target Carátula
+    let carIdx = -1;
+    if (
+      options?.fixedCaratulaId &&
+      options?.fixedObraId === targetObra.id &&
+      !meta.caratulaExplicit
+    ) {
+      carIdx = nextCaratulas.findIndex((c) => c.id === options.fixedCaratulaId);
+    }
+    if (carIdx === -1) {
+      const carLetra = meta.caratulaLetra.trim().toUpperCase() || 'A';
+      carIdx = nextCaratulas.findIndex(
+        (c) => c.letra.trim().toUpperCase() === carLetra
+      );
+      if (carIdx === -1) {
+        const isEmpalme = carLetra === 'B';
+        const newCar: CaratulaConfig = {
+          id: `car-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          letra: carLetra,
+          titulo:
+            carLetra === 'A'
+              ? 'Cordones con soldadura P.C.'
+              : isEmpalme
+              ? 'Empalme a tope'
+              : `Alcance Carátula ${carLetra}`,
+          cordonesSoldaduraPC: !isEmpalme,
+          empalmeATope: isEmpalme,
+          croquisPiezaTipo: isEmpalme ? 'chapa_tope' : 'columna_laminada',
+          croquisCustomImage: null,
+          numeroDetalles: isEmpalme ? 2 : 4,
+          piezas: [],
+        };
+        nextCaratulas.push(newCar);
+        carIdx = nextCaratulas.length - 1;
+        createdCaratulas.push(`${targetObra.nombre}-${carLetra}`);
+      }
+    }
+
+    const targetCar = nextCaratulas[carIdx];
+    touchedCaratulaIds.add(targetCar.id);
+    const workingPiezas = [...targetCar.piezas];
+
+    // 3. Create or update Piezas (CODIGO/1 ... CODIGO/N)
+    for (const ident of meta.identificaciones) {
+      const existingIdx = workingPiezas.findIndex(
+        (p) => p.identificacion.trim().toUpperCase() === ident.trim().toUpperCase()
+      );
+
+      if (existingIdx !== -1) {
+        const existing = workingPiezas[existingIdx];
+        const baseReport = buildReportForPieza(targetObra, targetCar, existing, baseBlankReport);
+        workingPiezas[existingIdx] = {
+          ...existing,
+          reportData: {
+            ...baseReport,
+            croquisPiezaTipo: 'custom',
+            croquisCustomImage: imageDataUrl,
+            croquisTransform: existing.reportData?.croquisTransform || {
+              x: 0,
+              y: 0,
+              scale: 1,
+            },
+          },
+        };
+        updatedCount++;
+      } else {
+        const newPieza: PiezaItem = {
+          id: `pieza-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          identificacion: ident,
+          descripcion: targetCar.titulo,
+          ensayoNumero: '',
+          reportData: {
+            ...baseBlankReport,
+            obra: targetObra.nombre,
+            caratula: targetCar.letra,
+            identificacionPieza: ident,
+            descripcionPieza: targetCar.titulo,
+            ensayoNumero: '',
+            cordonesSoldaduraPC: targetCar.cordonesSoldaduraPC,
+            empalmeATope: targetCar.empalmeATope,
+            lugarEnsayoTexto:
+              targetCar.empalmeATope && !targetCar.cordonesSoldaduraPC
+                ? 'Empalme a tope'
+                : baseBlankReport.lugarEnsayoTexto,
+            croquisPiezaTipo: 'custom',
+            croquisCustomImage: imageDataUrl,
+            croquisTransform: { x: 0, y: 0, scale: 1 },
+            indicacionesNoRelevantes: 'SI',
+            palpadorNormalEvaluacion: 'aceptable',
+            resultadoEnsayo: '',
+            showOkStampTabla1: false,
+            showResponsableStamp: true,
+          },
+        };
+        workingPiezas.push(newPieza);
+        addedCount++;
+      }
+    }
+
+    nextCaratulas[carIdx] = {
+      ...targetCar,
+      piezas: sortPiezasForCaratula(workingPiezas),
+    };
+
+    nextObras[obraIdx] = {
+      ...targetObra,
+      caratulas: nextCaratulas,
+    };
+  }
+
+  return {
+    updatedObras: nextObras,
+    addedCount,
+    updatedCount,
+    createdObras,
+    createdCaratulas,
+    targetObraId: touchedObraIds.size === 1 ? Array.from(touchedObraIds)[0] : null,
+    targetCaratulaId:
+      touchedCaratulaIds.size === 1 ? Array.from(touchedCaratulaIds)[0] : null,
+  };
+};
+
+export interface FolderFileItem {
+  file: File;
+  relativePath: string;
+}
+
+export const filesToFolderItems = (files: File[]): FolderFileItem[] =>
+  files.map((file) => ({
+    file,
+    relativePath:
+      (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
+  }));
+
+export const extractFilesFromDataTransfer = async (
+  dataTransfer: DataTransfer | null | undefined
+): Promise<FolderFileItem[]> => {
+  if (!dataTransfer) return [];
+
+  const items = Array.from(dataTransfer.items || []);
+  const entries = items
+    .map((item) => {
+      const maybeWithEntry = item as DataTransferItem & {
+        webkitGetAsEntry?: () => FileSystemEntry | null;
+      };
+      return typeof maybeWithEntry.webkitGetAsEntry === 'function'
+        ? maybeWithEntry.webkitGetAsEntry()
+        : null;
+    })
+    .filter((entry): entry is FileSystemEntry => entry !== null);
+
+  if (entries.length === 0) {
+    return filesToFolderItems(Array.from(dataTransfer.files || []));
+  }
+
+  const results: FolderFileItem[] = [];
+
+  const readFileEntry = (entry: FileSystemFileEntry, pathPrefix: string): Promise<void> =>
+    new Promise((resolve) => {
+      entry.file(
+        (file) => {
+          results.push({
+            file,
+            relativePath: pathPrefix ? `${pathPrefix}/${file.name}` : file.name,
+          });
+          resolve();
+        },
+        () => resolve()
+      );
+    });
+
+  const readDirectoryEntries = (
+    dirEntry: FileSystemDirectoryEntry
+  ): Promise<FileSystemEntry[]> =>
+    new Promise((resolve) => {
+      const reader = dirEntry.createReader();
+      const allEntries: FileSystemEntry[] = [];
+      const readNextBatch = () => {
+        reader.readEntries(
+          (batch) => {
+            if (!batch || batch.length === 0) {
+              resolve(allEntries);
+            } else {
+              allEntries.push(...batch);
+              readNextBatch();
+            }
+          },
+          () => resolve(allEntries)
+        );
+      };
+      readNextBatch();
+    });
+
+  const walkEntry = async (entry: FileSystemEntry, pathPrefix: string): Promise<void> => {
+    if (entry.name.startsWith('.') || entry.name === '__MACOSX') return;
+    if (entry.isFile) {
+      await readFileEntry(entry as FileSystemFileEntry, pathPrefix);
+      return;
+    }
+    if (entry.isDirectory) {
+      const nextPrefix = pathPrefix ? `${pathPrefix}/${entry.name}` : entry.name;
+      const children = await readDirectoryEntries(entry as FileSystemDirectoryEntry);
+      for (const child of children) {
+        await walkEntry(child, nextPrefix);
+      }
+    }
+  };
+
+  for (const entry of entries) {
+    await walkEntry(entry, '');
+  }
+
+  return results.length > 0
+    ? results
+    : filesToFolderItems(Array.from(dataTransfer.files || []));
+};
+
+export interface FolderPathContext {
+  folderObra: string;
+  folderCaratula: string;
+  parentSubtreeKey: string;
+}
+
+const GENERIC_FOLDER_NAMES = new Set([
+  'obras',
+  'obra',
+  'proyectos',
+  'proyecto',
+  'croquis',
+  'planos',
+  'plano',
+  'planillas',
+  'planilla',
+  'pdf',
+  'pdfs',
+  'imagenes',
+  'imagen',
+  'images',
+  'image',
+  'img',
+  'fotos',
+  'logos',
+  'logo',
+  'archivos',
+  'documentos',
+  'docs',
+  'end',
+  'ut',
+  'cinter',
+  'ensayos',
+  'informes',
+  'reportes',
+  'control',
+  'carpeta',
+  'nueva carpeta',
+  'new folder',
+  'piezas',
+  'caratulas',
+  'carátulas',
+  'descargas',
+  'downloads',
+  'desktop',
+  'escritorio',
+]);
+
+export const inferFolderContextFromPath = (relativePath: string): FolderPathContext => {
+  const normalized = (relativePath || '').replace(/\\/g, '/');
+  const segments = normalized
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (segments.length <= 1) {
+    return { folderObra: '', folderCaratula: '', parentSubtreeKey: '' };
+  }
+
+  const dirs = segments.slice(0, -1);
+  let folderCaratula = '';
+  let folderObra = '';
+  let carDirIndex = -1;
+
+  // 1. Scan from innermost directory outwards for Carátula (e.g. "A", "Caratula A", "Car B")
+  for (let i = dirs.length - 1; i >= 0; i--) {
+    const seg = dirs[i];
+    const carMatch = seg.match(/^(?:car(?:[aá]tula)?[\s_-]*)?([A-Za-z])$/i);
+    if (carMatch) {
+      folderCaratula = carMatch[1].toUpperCase();
+      carDirIndex = i;
+      break;
+    }
+  }
+
+  // 2. Scan from innermost directory (excluding carátula folder & generic containers) for Obra name
+  for (let i = dirs.length - 1; i >= 0; i--) {
+    if (i === carDirIndex) continue;
+    const raw = dirs[i];
+    const cleaned = raw.replace(/^obra[\s_-]+/i, '').trim();
+    const lowRaw = raw.toLowerCase();
+    const lowClean = cleaned.toLowerCase();
+    if (!cleaned) continue;
+    if (GENERIC_FOLDER_NAMES.has(lowRaw) || GENERIC_FOLDER_NAMES.has(lowClean)) {
+      continue;
+    }
+    folderObra = cleaned.toUpperCase();
+    break;
+  }
+
+  // Subtree key helps match a logo.png placed alongside an Obra's files inside the same directory
+  const parentSubtreeKey = dirs
+    .slice(0, carDirIndex !== -1 ? carDirIndex : dirs.length)
+    .join('/')
+    .toUpperCase();
+
+  return { folderObra, folderCaratula, parentSubtreeKey };
+};
+
+export interface ParsedLogoMeta {
+  isLogo: true;
+  explicitObraNombre: string;
+}
+
+export const parseLogoFilename = (filename: string): ParsedLogoMeta | null => {
+  if (!/\.(png|jpe?g|webp|bmp|gif|svg)$/i.test(filename)) return null;
+  const stem = filename.replace(/\.[^/.]+$/, '').trim();
+  if (!stem) return null;
+
+  const tokens = stem
+    .split(/[\s_-]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const logoIdx = tokens.findIndex((t) => /^logos?$/i.test(t));
+  if (logoIdx === -1) return null;
+
+  const genericWords = new Set([
+    'cliente',
+    'clientes',
+    'client',
+    'obra',
+    'obras',
+    'empresa',
+    'img',
+    'imagen',
+    'header',
+    'cabecera',
+  ]);
+  const remaining = tokens.filter(
+    (t, idx) => idx !== logoIdx && !genericWords.has(t.toLowerCase())
+  );
+
+  return {
+    isLogo: true,
+    explicitObraNombre: remaining.length > 0 ? remaining.join('-').toUpperCase() : '',
+  };
+};
+
+export interface ParsedCaratulaBaseImageMeta {
+  obraNombre: string;
+  obraExplicit: boolean;
+  caratulaLetra: string;
+}
+
+export const parseCaratulaBaseImageFilename = (
+  filename: string,
+  fallbackObra = ''
+): ParsedCaratulaBaseImageMeta | null => {
+  if (!/\.(png|jpe?g|webp|bmp|gif|svg|pdf)$/i.test(filename)) return null;
+  const stem = filename.replace(/\.[^/.]+$/, '').trim();
+  if (!stem) return null;
+
+  // Match e.g. "caratula-A", "caratula_A", "Caratula A", "plano-B", "croquis-A", "PAE-caratula-A"
+  const m = stem.match(
+    /^(?:([A-Za-z0-9._-]+?)[\s_-]+)?(?:car[aá]tula|plano|croquis)[\s_-]*([A-Za-z])$/i
+  );
+  if (!m) return null;
+
+  const explicitObra = (m[1] || '').trim().toUpperCase();
+  const caratulaLetra = m[2].toUpperCase();
+  return {
+    obraNombre: explicitObra || fallbackObra.trim().toUpperCase(),
+    obraExplicit: Boolean(explicitObra),
+    caratulaLetra,
+  };
+};
+
+export const mergeParsedObraStructure = (
+  existing: ObraItem,
+  parsed: ObraItem
+): ObraItem => {
+  const mergedCaratulas = [...existing.caratulas];
+  parsed.caratulas.forEach((pCar) => {
+    const idx = mergedCaratulas.findIndex(
+      (c) => c.letra.trim().toUpperCase() === pCar.letra.trim().toUpperCase()
+    );
+    if (idx !== -1) {
+      const cur = mergedCaratulas[idx];
+      mergedCaratulas[idx] = {
+        ...cur,
+        titulo: pCar.titulo || cur.titulo,
+        ultimoEnsayoRegistrado:
+          Math.max(cur.ultimoEnsayoRegistrado || 0, pCar.ultimoEnsayoRegistrado || 0) ||
+          undefined,
+      };
+    } else {
+      mergedCaratulas.push(pCar);
+    }
+  });
+
+  const existingHojas = existing.hojasResumen || [];
+  const parsedHojas = parsed.hojasResumen || [];
+  const mergedHojas =
+    parsedHojas.length > 0
+      ? [
+          ...parsedHojas,
+          ...existingHojas.filter(
+            (eh) => !parsedHojas.some((ph) => ph.numeroHoja === eh.numeroHoja)
+          ),
+        ].sort((a, b) => a.numeroHoja - b.numeroHoja)
+      : existingHojas;
+
+  return {
+    ...existing,
+    caratulas: mergedCaratulas,
+    hojasResumen: mergedHojas,
+  };
+};
+
+
+
 
