@@ -42,19 +42,27 @@ const offlineSingleFilePlugin = (): Plugin => {
       if (headEndIdx === -1) return;
 
       const headHtml = html.slice(0, headEndIdx);
-      const scriptOpenMatch = headHtml.match(/<script\b[^>]*>/i);
-      if (!scriptOpenMatch || scriptOpenMatch.index === undefined) return;
+      const moduleScriptMatch = headHtml.match(/<script\b[^>]*\btype\s*=\s*["']module["'][^>]*>/i);
+      if (!moduleScriptMatch || moduleScriptMatch.index === undefined) {
+        throw new Error('No se encontró <script type="module"> en dist-offline/index.html');
+      }
 
-      const scriptTagStart = scriptOpenMatch.index;
-      const scriptBodyStart = scriptTagStart + scriptOpenMatch[0].length;
+      const scriptTagStart = moduleScriptMatch.index;
+      const scriptBodyStart = scriptTagStart + moduleScriptMatch[0].length;
       const scriptTagEnd = headHtml.lastIndexOf('</script>');
-      if (scriptTagEnd <= scriptBodyStart) return;
+      if (scriptTagEnd <= scriptBodyStart) {
+        throw new Error('Etiqueta </script> inválida para el bundle offline');
+      }
 
       const rawJsCode = headHtml.slice(scriptBodyStart, scriptTagEnd);
+      if (!rawJsCode.trim() || rawJsCode.trimStart().startsWith('<')) {
+        throw new Error('El bundle JS extraído contiene HTML inesperado');
+      }
       const base64Js = Buffer.from(rawJsCode, 'utf8').toString('base64');
 
-      // Remove the raw inline <script type="module"> from <head> (so HTML tags inside JS strings
-      // such as SheetJS </body></html> or <table> can never interfere with the HTML parser).
+      // Remove only the raw inline <script type="module"> from <head> (so HTML tags inside JS strings
+      // such as SheetJS </body></html> or <table> can never interfere with the HTML parser),
+      // while preserving lightweight inline head scripts such as the theme anti-FOUC script.
       const cleanHead =
         headHtml.slice(0, scriptTagStart) + headHtml.slice(scriptTagEnd + '</script>'.length);
       const afterHead = html.slice(headEndIdx);
@@ -64,6 +72,15 @@ const offlineSingleFilePlugin = (): Plugin => {
         `    <script id="cinter-app-code" type="text/plain">${base64Js}</script>`,
         '    <script>',
         '      (function () {',
+        '        function showBootError(msg) {',
+        "          var root = document.getElementById('root');",
+        '          if (root && root.childElementCount === 0) {',
+        '            root.innerHTML = \'<div style="font-family:sans-serif;padding:24px;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;margin:24px;">Error iniciando aplicación offline: \' + String(msg) + \'</div>\';',
+        '          }',
+        '        }',
+        "        window.addEventListener('error', function (ev) {",
+        '          showBootError(ev && (ev.message || (ev.error && ev.error.message)) || "Error de ejecución");',
+        '        });',
         '        try {',
         "          var el = document.getElementById('cinter-app-code');",
         "          var b64 = (el ? el.textContent : '').trim();",
@@ -74,12 +91,10 @@ const offlineSingleFilePlugin = (): Plugin => {
         "          var s = document.createElement('script');",
         "          s.type = 'module';",
         '          s.textContent = code;',
+        "          s.onerror = function () { showBootError('No se pudo cargar el módulo JavaScript'); };",
         '          document.body.appendChild(s);',
         '        } catch (err) {',
-        "          var root = document.getElementById('root');",
-        '          if (root) {',
-        '            root.innerHTML = \'<div style="font-family:sans-serif;padding:24px;color:#b91c1c;">Error iniciando aplicación offline: \' + (err && err.message ? err.message : err) + \'</div>\';',
-        '          }',
+        '          showBootError(err && err.message ? err.message : err);',
         '        }',
         '      })();',
         '    </script>',

@@ -539,7 +539,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         {/* TARJETA 1: OBRA, PIEZA Y DOCUMENTO (Colapsable cuando ya está cargada) */}
         <div
           id="card-header"
-          className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col md:col-span-2"
+          className="bg-white rounded-2xl border border-slate-200 card-relief overflow-hidden flex flex-col md:col-span-2"
         >
           <div className="bg-slate-50 border-b border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -689,7 +689,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         {/* TARJETA 2: INSTRUMENTO Y GANANCIAS CON CÁLCULO AUTOMÁTICO */}
         <div
           id="card-instrumento"
-          className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col"
+          className="bg-white rounded-2xl border border-slate-200 card-relief overflow-hidden flex flex-col"
         >
           <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -896,7 +896,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         {/* TARJETA 3: SOLDADOR Y PROCESO DE SOLDADURA (al lado de Equipo/Ganancias) */}
         <div
           id="card-soldador"
-          className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col"
+          className="bg-white rounded-2xl border border-slate-200 card-relief overflow-hidden flex flex-col"
         >
           <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -1019,7 +1019,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         </div>
 
         {/* TARJETA 4: RECTANGULITOS DE DETALLES A, B, C, D Y ESPESORES DE PÁG 2 */}
-        <div className="bg-white rounded-2xl border-2 border-indigo-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col md:col-span-2">
+        <div className="bg-white rounded-2xl border-2 border-indigo-200 card-relief overflow-hidden flex flex-col md:col-span-2">
           <div className="bg-indigo-50/70 border-b border-indigo-200 p-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold">
@@ -1221,7 +1221,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         </div>
 
         {/* TARJETA 5: TABLA DE FALLAS Y OBSERVACIONES */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col md:col-span-2">
+        <div className="bg-white rounded-2xl border border-slate-200 card-relief overflow-hidden flex flex-col md:col-span-2">
           <div className="bg-slate-50 border-b border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-red-100 text-red-700 flex items-center justify-center font-bold">
@@ -1579,7 +1579,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         {/* TARJETA 6: DICTAMEN FINAL, FECHAS, REVISIÓN Y RESPONSABLE */}
         <div
           id="card-dictamen"
-          className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col md:col-span-2"
+          className="bg-white rounded-2xl border border-slate-200 card-relief overflow-hidden flex flex-col md:col-span-2"
         >
           <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -1769,7 +1769,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
       </div>
 
       {/* Bottom CTA to see preview and generate PDF */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 card-relief flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="font-bold text-slate-900 text-sm">¿Listo para emitir el informe?</div>
           <div className="text-xs text-slate-500">

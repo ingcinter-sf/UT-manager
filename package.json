@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
-    "build:offline": "vite build --config vite.config.offline.ts && rm -rf dist-offline",
+    "build:offline": "NODE_ENV=production vite build --config vite.config.offline.ts && rm -rf dist-offline",
     "preview": "vite preview",
     "clean": "rm -rf dist dist-offline server.js",
     "lint": "tsc --noEmit"

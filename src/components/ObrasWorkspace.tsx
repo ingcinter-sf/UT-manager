@@ -929,7 +929,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         </div>
 
         {/* Carga Manual o Desde Archivo */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 card-relief">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
@@ -1148,7 +1148,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         </div>
 
         {/* Pieces Table */}
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden card-relief">
           <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3 flex-1">
               <div className="relative w-full sm:w-64">
@@ -1513,7 +1513,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         />
 
         {/* Obra Header & Breadcrumb */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 card-relief">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-xs text-slate-500">
@@ -2131,7 +2131,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                   return (
                     <div
                       key={car.id}
-                      className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between space-y-4"
+                      className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between space-y-4 card-float"
                     >
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-3">
@@ -2336,7 +2336,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   return (
     <div className="w-full max-w-6xl mx-auto space-y-6 pb-12">
       {/* Section Header & Primary CTA */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4 card-relief">
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
             <FolderKanban className="w-4 h-4 text-blue-600" />
@@ -2590,7 +2590,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                     await handleAssignObraLogo(obra.id, file);
                   }
                 }}
-                className={`relative rounded-xl p-5 flex flex-col justify-between space-y-4 transition-all ${
+                className={`relative rounded-xl p-5 flex flex-col justify-between space-y-4 card-float ${
                   isDragOver
                     ? 'bg-blue-50/40 border-2 border-dashed border-blue-500 ring-2 ring-blue-200'
                     : 'bg-white border border-slate-200 hover:border-slate-300'
