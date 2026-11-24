@@ -82,7 +82,63 @@ export const readClientLogoFileAsDataUrl = async (file: File): Promise<string> =
   }
 };
 
-export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
+const trimCanvasWhiteMargins = (
+  canvas: HTMLCanvasElement,
+  pad = 12
+): HTMLCanvasElement => {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  const { width, height } = canvas;
+  const imgData = ctx.getImageData(0, 0, width, height).data;
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < height; y++) {
+    const rowOffset = y * width * 4;
+    for (let x = 0; x < width; x++) {
+      const idx = rowOffset + x * 4;
+      if (imgData[idx] < 245 || imgData[idx + 1] < 245 || imgData[idx + 2] < 245) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX > minX && maxY > minY) {
+    const cropX = Math.max(0, minX - pad);
+    const cropY = Math.max(0, minY - pad);
+    const cropW = Math.min(width - cropX, maxX - minX + 1 + pad * 2);
+    const cropH = Math.min(height - cropY, maxY - minY + 1 + pad * 2);
+
+    if (cropW < width - 4 || cropH < height - 4) {
+      const trimmed = document.createElement('canvas');
+      trimmed.width = cropW;
+      trimmed.height = cropH;
+      const tCtx = trimmed.getContext('2d');
+      if (tCtx) {
+        tCtx.fillStyle = '#ffffff';
+        tCtx.fillRect(0, 0, cropW, cropH);
+        tCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+        return trimmed;
+      }
+    }
+  }
+  return canvas;
+};
+
+interface CroquisCanvasRenderOutcome {
+  imageDataUrl: string;
+  detailThicknesses: Record<string, string>;
+  detailLetters: DetailLetter[];
+}
+
+const renderNonCinterCroquisFileToCleanDataUrl = async (
+  file: File
+): Promise<CroquisCanvasRenderOutcome> => {
   const isPdf =
     file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
@@ -93,7 +149,9 @@ export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
       reader.onerror = () => reject(new Error('No se pudo leer la imagen del croquis'));
       reader.readAsDataURL(file);
     });
-    if (!rawDataUrl) return rawDataUrl;
+    if (!rawDataUrl) {
+      return { imageDataUrl: rawDataUrl, detailThicknesses: {}, detailLetters: [] };
+    }
 
     try {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -117,13 +175,24 @@ export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        cleanCroquisImageCanvas(ctx, 0, 0, canvas.width, canvas.height);
-        return canvasToCompactDataUrl(canvas);
+        const cleanRes = cleanCroquisImageCanvasWithDetails(
+          ctx,
+          0,
+          0,
+          canvas.width,
+          canvas.height
+        );
+        const outCanvas = cleanRes.changed ? trimCanvasWhiteMargins(canvas, 12) : canvas;
+        return {
+          imageDataUrl: canvasToCompactDataUrl(outCanvas),
+          detailThicknesses: cleanRes.detailThicknesses,
+          detailLetters: cleanRes.detailLetters,
+        };
       }
     } catch {
       // Fallback to raw image data URL if canvas processing fails
     }
-    return rawDataUrl;
+    return { imageDataUrl: rawDataUrl, detailThicknesses: {}, detailLetters: [] };
   }
 
   const arrayBuffer = await file.arrayBuffer();
@@ -141,7 +210,9 @@ export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
       /\bZONA\s*[12]\b/i.test(candidateFullText) ||
       /\b[EF]\s*\(\s*e\s*=/i.test(candidateFullText);
     const extracted = await extractPage2CroquisImage(candidatePage, candidateRows, hasMultiZone);
-    if (extracted) return extracted;
+    if (extracted) {
+      return { imageDataUrl: extracted, detailThicknesses: {}, detailLetters: [] };
+    }
   }
 
   const page = await pdf.getPage(1);
@@ -164,49 +235,19 @@ export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
   await page.render({ canvasContext: ctx, viewport, canvas }).promise;
 
   // Remove top-right Evaluación/Palpador box & isolated A..L stamp rectangles when present in 1-page croquis PDFs
-  cleanCroquisImageCanvas(ctx, 0, 0, canvas.width, canvas.height);
+  const cleanRes = cleanCroquisImageCanvasWithDetails(ctx, 0, 0, canvas.width, canvas.height);
+  const trimmed = trimCanvasWhiteMargins(canvas, 16);
 
-  // Auto-trim outer white margins so PDF drawings fill the croquis area cleanly
-  const { width, height } = canvas;
-  const imgData = ctx.getImageData(0, 0, width, height).data;
-  let minX = width;
-  let minY = height;
-  let maxX = -1;
-  let maxY = -1;
+  return {
+    imageDataUrl: canvasToCompactDataUrl(trimmed),
+    detailThicknesses: cleanRes.detailThicknesses,
+    detailLetters: cleanRes.detailLetters,
+  };
+};
 
-  for (let y = 0; y < height; y++) {
-    const rowOffset = y * width * 4;
-    for (let x = 0; x < width; x++) {
-      const idx = rowOffset + x * 4;
-      if (imgData[idx] < 245 || imgData[idx + 1] < 245 || imgData[idx + 2] < 245) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-  }
-
-  if (maxX > minX && maxY > minY) {
-    const pad = 16;
-    const cropX = Math.max(0, minX - pad);
-    const cropY = Math.max(0, minY - pad);
-    const cropW = Math.min(width - cropX, maxX - minX + 1 + pad * 2);
-    const cropH = Math.min(height - cropY, maxY - minY + 1 + pad * 2);
-
-    const trimmed = document.createElement('canvas');
-    trimmed.width = cropW;
-    trimmed.height = cropH;
-    const tCtx = trimmed.getContext('2d');
-    if (tCtx) {
-      tCtx.fillStyle = '#ffffff';
-      tCtx.fillRect(0, 0, cropW, cropH);
-      tCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
-      return canvasToCompactDataUrl(trimmed);
-    }
-  }
-
-  return canvasToCompactDataUrl(canvas);
+export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
+  const res = await renderNonCinterCroquisFileToCleanDataUrl(file);
+  return res.imageDataUrl;
 };
 
 export type DetailLetter = string;
@@ -1649,25 +1690,564 @@ const eraseTopRightEvaluacionBoxOnCanvas = (
   return false;
 };
 
-/**
- * Detects isolated empty stamp rectangles with a compact text label directly above them
- * (e.g. "A (e= 15.9 mm)" + "[   ]" baked inside embedded CAD bitmaps) and erases them cleanly
- * for all pieces (1..12 zones) so only the system-generated inspection boxes remain.
- */
-const eraseIsolatedStampBoxesOnCanvas = (
-  ctx: CanvasRenderingContext2D,
+interface DetectedStampBoxItem {
+  rect: [number, number, number, number];
+  label: [number, number, number, number];
+}
+
+const OCR_GRID_W = 12;
+const OCR_GRID_H = 16;
+
+interface OcrGlyphTemplate {
+  char: string;
+  vec: Float32Array;
+  aspect: number;
+  holes: number;
+}
+
+let cachedOcrGlyphTemplates: OcrGlyphTemplate[] | null = null;
+
+const countBitmapEnclosedHoles = (
+  getDark: (x: number, y: number) => number,
+  w: number,
+  h: number,
+  thr: number
+): number => {
+  if (w < 3 || h < 3) return 0;
+  const bw = w + 2;
+  const bh = h + 2;
+  const visited = new Uint8Array(bw * bh);
+  const queue = new Int32Array(bw * bh);
+
+  const isInk = (bx: number, by: number): boolean => {
+    const gx = bx - 1;
+    const gy = by - 1;
+    if (gx < 0 || gx >= w || gy < 0 || gy >= h) return false;
+    return getDark(gx, gy) >= thr;
+  };
+
+  let regions = 0;
+  let head = 0;
+  let tail = 0;
+  visited[0] = 1;
+  queue[tail++] = 0;
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const cx = idx % bw;
+    const cy = Math.floor(idx / bw);
+    const nbs = [
+      cx > 0 ? idx - 1 : -1,
+      cx < bw - 1 ? idx + 1 : -1,
+      cy > 0 ? idx - bw : -1,
+      cy < bh - 1 ? idx + bw : -1,
+    ];
+    for (const ni of nbs) {
+      if (ni >= 0 && !visited[ni]) {
+        const nx = ni % bw;
+        const ny = Math.floor(ni / bw);
+        if (!isInk(nx, ny)) {
+          visited[ni] = 1;
+          queue[tail++] = ni;
+        }
+      }
+    }
+  }
+
+  for (let by = 1; by < bh - 1; by++) {
+    for (let bx = 1; bx < bw - 1; bx++) {
+      const start = by * bw + bx;
+      if (visited[start] || isInk(bx, by)) continue;
+      let area = 0;
+      head = 0;
+      tail = 0;
+      visited[start] = 1;
+      queue[tail++] = start;
+      while (head < tail) {
+        const idx = queue[head++];
+        area++;
+        const cx = idx % bw;
+        const cy = Math.floor(idx / bw);
+        const nbs = [
+          cx > 0 ? idx - 1 : -1,
+          cx < bw - 1 ? idx + 1 : -1,
+          cy > 0 ? idx - bw : -1,
+          cy < bh - 1 ? idx + bw : -1,
+        ];
+        for (const ni of nbs) {
+          if (ni >= 0 && !visited[ni]) {
+            const nx = ni % bw;
+            const ny = Math.floor(ni / bw);
+            if (!isInk(nx, ny)) {
+              visited[ni] = 1;
+              queue[tail++] = ni;
+            }
+          }
+        }
+      }
+      if (area >= 1) regions++;
+    }
+  }
+
+  return regions;
+};
+
+const resampleGlyphGrid = (
+  getDark: (x: number, y: number) => number,
+  w: number,
+  h: number
+): Float32Array => {
+  const vec = new Float32Array(OCR_GRID_W * OCR_GRID_H);
+  let sum = 0;
+  for (let gy = 0; gy < OCR_GRID_H; gy++) {
+    const sy = h === 1 ? 0 : (gy / (OCR_GRID_H - 1)) * (h - 1);
+    const y0 = Math.floor(sy);
+    const y1 = Math.min(h - 1, y0 + 1);
+    const wy = sy - y0;
+    for (let gx = 0; gx < OCR_GRID_W; gx++) {
+      const sx = w === 1 ? 0 : (gx / (OCR_GRID_W - 1)) * (w - 1);
+      const x0 = Math.floor(sx);
+      const x1 = Math.min(w - 1, x0 + 1);
+      const wx = sx - x0;
+      const val =
+        getDark(x0, y0) * (1 - wx) * (1 - wy) +
+        getDark(x1, y0) * wx * (1 - wy) +
+        getDark(x0, y1) * (1 - wx) * wy +
+        getDark(x1, y1) * wx * wy;
+      vec[gy * OCR_GRID_W + gx] = val;
+      sum += val;
+    }
+  }
+
+  const mean = sum / vec.length;
+  let normSq = 0;
+  for (let i = 0; i < vec.length; i++) {
+    vec[i] -= mean;
+    normSq += vec[i] * vec[i];
+  }
+  const norm = Math.sqrt(normSq);
+  if (norm > 1e-6) {
+    for (let i = 0; i < vec.length; i++) {
+      vec[i] /= norm;
+    }
+  }
+  return vec;
+};
+
+const getOcrGlyphTemplates = (): OcrGlyphTemplate[] => {
+  if (cachedOcrGlyphTemplates) return cachedOcrGlyphTemplates;
+  if (typeof document === 'undefined') return [];
+
+  const chars = [
+    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L',
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+    'e', 'm', '(', ')', '=',
+  ];
+  const fonts = [
+    '12px Arial, Helvetica, sans-serif',
+    '16px Arial, Helvetica, sans-serif',
+    '16px "Segoe UI", Tahoma, "Liberation Sans", sans-serif',
+    'bold 16px Arial, Helvetica, sans-serif',
+  ];
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 40;
+  canvas.height = 40;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return [];
+
+  const templates: OcrGlyphTemplate[] = [];
+  for (const font of fonts) {
+    for (const ch of chars) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 40, 40);
+      ctx.fillStyle = '#000000';
+      ctx.font = font;
+      ctx.textBaseline = 'top';
+      ctx.fillText(ch, 8, 8);
+
+      const data = ctx.getImageData(0, 0, 40, 40).data;
+      let minX = 40;
+      let minY = 40;
+      let maxX = -1;
+      let maxY = -1;
+      let peak = 0;
+      for (let y = 0; y < 40; y++) {
+        for (let x = 0; x < 40; x++) {
+          const i = (y * 40 + x) * 4;
+          const d = (255 - (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2])) / 255;
+          if (d >= 0.12) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+            if (d > peak) peak = d;
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY || peak <= 0) continue;
+      const cw = maxX - minX + 1;
+      const chPx = maxY - minY + 1;
+      const getDark = (gx: number, gy: number) => {
+        const i = ((minY + gy) * 40 + (minX + gx)) * 4;
+        return (255 - (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2])) / (255 * peak);
+      };
+      templates.push({
+        char: ch,
+        vec: resampleGlyphGrid(getDark, cw, chPx),
+        aspect: cw / chPx,
+        holes: countBitmapEnclosedHoles(getDark, cw, chPx, 0.38),
+      });
+    }
+  }
+
+  cachedOcrGlyphTemplates = templates;
+  return templates;
+};
+
+interface LabelGlyphCrop {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  peak: number;
+}
+
+const readBitmapStampDetailLabel = (
+  pixels: Uint8ClampedArray,
+  fullW: number,
+  fullH: number,
+  leftPx: number,
+  topPx: number,
+  rightPx: number,
+  bottomPx: number,
+  labelBox: [number, number, number, number]
+): { letter: DetailLetter; espesor: string } | null => {
+  const templates = getOcrGlyphTemplates();
+  if (templates.length === 0) return null;
+
+  const [ll, lt, lr, lb] = labelBox;
+  const rx0 = Math.max(leftPx, ll - 2);
+  const ry0 = Math.max(topPx, lt - 2);
+  const rx1 = Math.min(rightPx - 1, lr + 2);
+  const ry1 = Math.min(bottomPx - 1, lb + 2);
+  const rw = rx1 - rx0 + 1;
+  const rh = ry1 - ry0 + 1;
+  if (rw < 8 || rh < 4) return null;
+
+  const darkAt = (x: number, y: number): number => {
+    if (x < 0 || x >= fullW || y < 0 || y >= fullH) return 0;
+    const i = (y * fullW + x) * 4;
+    return Math.max(0, (255 - (0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2])) / 255);
+  };
+
+  let peakD = 0;
+  for (let y = ry0; y <= ry1; y++) {
+    for (let x = rx0; x <= rx1; x++) {
+      const d = darkAt(x, y);
+      if (d > peakD) peakD = d;
+    }
+  }
+  if (peakD < 0.25) return null;
+
+  // Locate primary text row band
+  let bandY0 = ry1;
+  let bandY1 = ry0;
+  for (let y = ry0; y <= ry1; y++) {
+    let rowHits = 0;
+    for (let x = rx0; x <= rx1; x++) {
+      if (darkAt(x, y) >= peakD * 0.28) rowHits++;
+    }
+    if (rowHits >= 1) {
+      if (y < bandY0) bandY0 = y;
+      if (y > bandY1) bandY1 = y;
+    }
+  }
+  const lineH = Math.max(5, bandY1 - bandY0 + 1);
+
+  // Horizontal segmentation using adaptive darkness threshold
+  const rawSegs: Array<[number, number]> = [];
+  const segThr = peakD * 0.44;
+  let segStart = -1;
+  for (let x = rx0; x <= rx1; x++) {
+    let colMax = 0;
+    for (let y = bandY0; y <= bandY1; y++) {
+      const d = darkAt(x, y);
+      if (d > colMax) colMax = d;
+    }
+    if (colMax >= segThr) {
+      if (segStart === -1) segStart = x;
+    } else if (segStart !== -1) {
+      rawSegs.push([segStart, x - 1]);
+      segStart = -1;
+    }
+  }
+  if (segStart !== -1) rawSegs.push([segStart, rx1]);
+
+  // Recover faint decimal dots inside wide gaps if missed by segThr
+  const recoveredSegs: Array<[number, number]> = [];
+  for (let i = 0; i < rawSegs.length; i++) {
+    recoveredSegs.push(rawSegs[i]);
+    if (i < rawSegs.length - 1) {
+      const gapL = rawSegs[i][1] + 1;
+      const gapR = rawSegs[i + 1][0] - 1;
+      if (gapR - gapL >= 2) {
+        let dotStart = -1;
+        let dotEnd = -1;
+        for (let x = gapL + 1; x <= gapR - 1; x++) {
+          let lowMax = 0;
+          let highMax = 0;
+          for (let y = bandY0; y <= bandY1; y++) {
+            const d = darkAt(x, y);
+            if (y >= bandY0 + Math.floor(lineH * 0.55)) {
+              if (d > lowMax) lowMax = d;
+            } else if (d > highMax) {
+              highMax = d;
+            }
+          }
+          if (lowMax >= peakD * 0.22 && highMax < peakD * 0.20) {
+            if (dotStart === -1) dotStart = x;
+            dotEnd = x;
+          }
+        }
+        if (dotStart !== -1 && dotEnd - dotStart <= Math.max(3, Math.round(lineH * 0.35))) {
+          recoveredSegs.push([dotStart, dotEnd]);
+        }
+      }
+    }
+  }
+  recoveredSegs.sort((a, b) => a[0] - b[0]);
+
+  const buildCrop = (sx0: number, sx1: number): LabelGlyphCrop | null => {
+    let gx0 = sx1;
+    let gx1 = sx0;
+    let gy0 = bandY1;
+    let gy1 = bandY0;
+    let gPeak = 0;
+    let inkSum = 0;
+    for (let y = bandY0; y <= bandY1; y++) {
+      for (let x = sx0; x <= sx1; x++) {
+        const d = darkAt(x, y);
+        if (d >= peakD * 0.18) {
+          if (x < gx0) gx0 = x;
+          if (x > gx1) gx1 = x;
+          if (y < gy0) gy0 = y;
+          if (y > gy1) gy1 = y;
+          if (d > gPeak) gPeak = d;
+          inkSum += d;
+        }
+      }
+    }
+    if (gx1 < gx0 || gy1 < gy0 || gPeak < peakD * 0.22 || inkSum < 0.35) return null;
+    return { x0: gx0, x1: gx1, y0: gy0, y1: gy1, peak: gPeak };
+  };
+
+  const classifyCrop = (
+    crop: LabelGlyphCrop,
+    allowedChars: Set<string>
+  ): { char: string; score: number } => {
+    const cw = crop.x1 - crop.x0 + 1;
+    const ch = crop.y1 - crop.y0 + 1;
+
+    // Punctuation heuristics before ZNCC
+    if (
+      (allowedChars.has('.') || allowedChars.has(',')) &&
+      cw <= Math.max(3, Math.round(lineH * 0.36)) &&
+      ch <= Math.max(4, Math.round(lineH * 0.42)) &&
+      crop.y0 >= bandY0 + lineH * 0.48
+    ) {
+      return { char: '.', score: 0.95 };
+    }
+    if (
+      allowedChars.has('-') &&
+      ch <= Math.max(3, Math.round(lineH * 0.30)) &&
+      cw >= ch * 1.15 &&
+      crop.y0 >= bandY0 + lineH * 0.25 &&
+      crop.y1 <= bandY1 - lineH * 0.22
+    ) {
+      return { char: '-', score: 0.92 };
+    }
+
+    const normDark = (gx: number, gy: number) =>
+      darkAt(crop.x0 + gx, crop.y0 + gy) / (crop.peak || 1);
+
+    const candVec = resampleGlyphGrid(normDark, cw, ch);
+    const candAspect = cw / ch;
+    const candHoles = countBitmapEnclosedHoles(normDark, cw, ch, 0.38);
+
+    const regionMean = (rxStart: number, rxEnd: number, ryStart: number, ryEnd: number) => {
+      const ix0 = Math.max(0, Math.floor(rxStart * cw));
+      const ix1 = Math.min(cw - 1, Math.floor(rxEnd * cw));
+      const iy0 = Math.max(0, Math.floor(ryStart * ch));
+      const iy1 = Math.min(ch - 1, Math.floor(ryEnd * ch));
+      let s = 0;
+      let n = 0;
+      for (let yy = iy0; yy <= iy1; yy++) {
+        for (let xx = ix0; xx <= ix1; xx++) {
+          s += normDark(xx, yy);
+          n++;
+        }
+      }
+      return n > 0 ? s / n : 0;
+    };
+
+    const centerInk = regionMean(0.32, 0.68, 0.35, 0.65);
+    const upperRightInk = regionMean(0.62, 0.98, 0.18, 0.45);
+    const lowerLeftInk = regionMean(0.02, 0.38, 0.56, 0.80);
+    const botRightInk = regionMean(0.55, 0.98, 0.78, 0.99);
+    const midRightInk = regionMean(0.58, 0.98, 0.45, 0.66);
+
+    let bestChar = '';
+    let bestScore = -999;
+
+    for (const tmpl of templates) {
+      if (!allowedChars.has(tmpl.char)) continue;
+      let dot = 0;
+      for (let k = 0; k < candVec.length; k++) {
+        dot += candVec[k] * tmpl.vec[k];
+      }
+      let score = dot;
+      score -= 0.24 * Math.abs(Math.log(Math.max(0.15, candAspect) / Math.max(0.15, tmpl.aspect)));
+      score += candHoles === tmpl.holes ? 0.09 : -0.06;
+
+      // Structural disambiguation bonuses/penalties
+      if (tmpl.char === 'B' && centerInk < 0.16) score -= 0.18;
+      if (tmpl.char === 'D' && centerInk > 0.32) score -= 0.18;
+      if (tmpl.char === 'E' && botRightInk < 0.18) score -= 0.20;
+      if (tmpl.char === 'F' && botRightInk > 0.32) score -= 0.20;
+      if (tmpl.char === 'C' && midRightInk > 0.34) score -= 0.18;
+      if (tmpl.char === 'G' && midRightInk < 0.16) score -= 0.16;
+      if (tmpl.char === '9' && lowerLeftInk > 0.30) score -= 0.15;
+      if (tmpl.char === '6' && upperRightInk > 0.30) score -= 0.15;
+      if (tmpl.char === '5' && (upperRightInk > 0.32 || lowerLeftInk > 0.32)) score -= 0.15;
+      if (tmpl.char === '0' && centerInk > 0.32) score -= 0.18;
+      if (tmpl.char === '8' && centerInk < 0.20) score -= 0.16;
+      if (tmpl.char === '=' && (centerInk > 0.22 || ch > lineH * 0.58)) score -= 0.24;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestChar = tmpl.char;
+      }
+    }
+
+    return { char: bestChar, score: bestScore };
+  };
+
+  // Valley-split abnormally wide merged blobs (e.g. "(e=" or "9.5" if touching)
+  const splitAllowedSet = new Set(['0','1','2','3','4','5','6','7','8','9','e','m','(',')','=']);
+  const crops: LabelGlyphCrop[] = [];
+  for (const [sx0, sx1] of recoveredSegs) {
+    const initial = buildCrop(sx0, sx1);
+    if (!initial) continue;
+    const cw = initial.x1 - initial.x0 + 1;
+    if (cw >= Math.max(8, Math.round(lineH * 0.78))) {
+      const wholeMatch = classifyCrop(initial, splitAllowedSet);
+      if (wholeMatch.char !== 'm' || wholeMatch.score < 0.75) {
+        let bestSplitX = -1;
+        let bestSplitVal = Infinity;
+        for (let vx = initial.x0 + 2; vx <= initial.x1 - 2; vx++) {
+          let colSum = 0;
+          let colMax = 0;
+          for (let y = initial.y0; y <= initial.y1; y++) {
+            const d = darkAt(vx, y);
+            colSum += d;
+            if (d > colMax) colMax = d;
+          }
+          if (colMax <= peakD * 0.62 && colSum < bestSplitVal) {
+            bestSplitVal = colSum;
+            bestSplitX = vx;
+          }
+        }
+        if (bestSplitX !== -1) {
+          const leftC = buildCrop(initial.x0, bestSplitX - 1);
+          const rightC = buildCrop(bestSplitX + 1, initial.x1);
+          if (leftC && rightC) {
+            crops.push(leftC, rightC);
+            continue;
+          }
+        }
+      }
+    }
+    crops.push(initial);
+  }
+
+  if (crops.length < 3) return null;
+
+  // 1. First tall glyph is the detail zone letter (A..L)
+  const letterSet = new Set<string>(EXTENDED_DETAIL_LETTERS);
+  const firstGlyph = crops[0];
+  if (firstGlyph.y1 - firstGlyph.y0 + 1 < Math.max(4, lineH * 0.45)) return null;
+  const letterMatch = classifyCrop(firstGlyph, letterSet);
+  if (!letterMatch.char || letterMatch.score < 0.35) return null;
+  const zoneLetter = letterMatch.char.toUpperCase() as DetailLetter;
+
+  // 2. Parse remaining glyphs "(e= <num> mm)" into value tokens
+  const tailCrops = crops.slice(1);
+  const tailChars = tailCrops.map((c) => {
+    const isSmallDot =
+      c.x1 - c.x0 + 1 <= Math.max(3, Math.round(lineH * 0.36)) &&
+      c.y1 - c.y0 + 1 <= Math.max(4, Math.round(lineH * 0.42)) &&
+      c.y0 >= bandY0 + lineH * 0.48;
+    if (isSmallDot) return { char: '.', score: 0.95 };
+    return classifyCrop(c, new Set(['0','1','2','3','4','5','6','7','8','9','.','-','e','m','(',')','=']));
+  });
+
+  // Strip leading "(", "e", "=" and trailing "m", ")" tokens
+  let startIdx = 0;
+  const eqIdx = tailChars.findIndex((t, idx) => idx < 5 && t.char === '=');
+  if (eqIdx !== -1) {
+    startIdx = eqIdx + 1;
+  } else {
+    while (
+      startIdx < tailChars.length &&
+      (tailChars[startIdx].char === '(' ||
+        tailChars[startIdx].char === 'e' ||
+        tailChars[startIdx].char === '=')
+    ) {
+      startIdx++;
+    }
+  }
+
+  let endIdx = tailChars.length - 1;
+  while (
+    endIdx >= startIdx &&
+    (tailChars[endIdx].char === ')' || tailChars[endIdx].char === 'm')
+  ) {
+    endIdx--;
+  }
+
+  if (endIdx < startIdx) return null;
+
+  // Re-classify numeric slice strictly against numeric characters + '.' + '-'
+  const numSet = new Set(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', ',']);
+  let rawThickness = '';
+  for (let i = startIdx; i <= endIdx; i++) {
+    const res = classifyCrop(tailCrops[i], numSet);
+    if (!res.char || res.score < 0.30) continue;
+    rawThickness += res.char === ',' ? '.' : res.char;
+  }
+
+  // Clean stray leading/trailing dots
+  const cleaned = rawThickness.replace(/^\.+|\.+$/g, '').replace(/\.{2,}/g, '.');
+  if (!/^\d+(?:\.\d+)?$/.test(cleaned)) return null;
+  const numVal = parseFloat(cleaned);
+  if (isNaN(numVal) || numVal < 1 || numVal > 300) return null;
+
+  return { letter: zoneLetter, espesor: cleaned };
+};
+
+const detectIsolatedStampBoxesOnCanvas = (
+  pixels: Uint8ClampedArray,
+  fullW: number,
+  fullH: number,
   leftPx: number,
   topPx: number,
   rightPx: number,
   bottomPx: number
-): number => {
+): DetectedStampBoxItem[] => {
   const cropW = rightPx - leftPx;
   const cropH = bottomPx - topPx;
-  if (cropW < 120 || cropH < 80) return 0;
-
-  const fullW = ctx.canvas.width;
-  const fullH = ctx.canvas.height;
-  const pixels = ctx.getImageData(0, 0, fullW, fullH).data;
+  if (cropW < 120 || cropH < 80) return [];
 
   const isBorderDark = (x: number, y: number, thr = 228) => {
     if (x < leftPx || x >= rightPx || y < topPx || y >= bottomPx) return false;
@@ -1682,10 +2262,7 @@ const eraseIsolatedStampBoxesOnCanvas = (
 
   const minW = Math.max(22, Math.round(cropW * 0.045));
   const maxW = Math.round(cropW * 0.25);
-  const found: Array<{
-    rect: [number, number, number, number];
-    label: [number, number, number, number];
-  }> = [];
+  const found: DetectedStampBoxItem[] = [];
 
   const scanYStart = topPx + Math.round(cropH * 0.08);
   const scanYEnd = bottomPx - 8;
@@ -1878,7 +2455,63 @@ const eraseIsolatedStampBoxesOnCanvas = (
     }
   }
 
-  if (found.length === 0 || found.length > 12) return 0;
+  if (found.length === 0 || found.length > 12) return [];
+  return found;
+};
+
+/**
+ * Detects isolated empty stamp rectangles with a compact text label directly above them
+ * (e.g. "A (e= 9.5 mm)" + "[   ]" baked inside embedded CAD bitmaps), extracts detail letters & thicknesses
+ * before erasing, and wipes them cleanly so only the system-generated inspection boxes remain.
+ */
+const eraseIsolatedStampBoxesAndExtractDetailsOnCanvas = (
+  ctx: CanvasRenderingContext2D,
+  leftPx: number,
+  topPx: number,
+  rightPx: number,
+  bottomPx: number
+): { erasedCount: number; detailThicknesses: Record<string, string>; detailLetters: DetailLetter[] } => {
+  const fullW = ctx.canvas.width;
+  const fullH = ctx.canvas.height;
+  const pixels = ctx.getImageData(0, 0, fullW, fullH).data;
+  const found = detectIsolatedStampBoxesOnCanvas(
+    pixels,
+    fullW,
+    fullH,
+    leftPx,
+    topPx,
+    rightPx,
+    bottomPx
+  );
+  if (found.length === 0) {
+    return { erasedCount: 0, detailThicknesses: {}, detailLetters: [] };
+  }
+
+  const detailThicknesses: Record<string, string> = {};
+  const letterSet = new Set<DetailLetter>();
+
+  for (const item of found) {
+    try {
+      const parsed = readBitmapStampDetailLabel(
+        pixels,
+        fullW,
+        fullH,
+        leftPx,
+        topPx,
+        rightPx,
+        bottomPx,
+        item.label
+      );
+      if (parsed) {
+        letterSet.add(parsed.letter);
+        if (parsed.espesor && !detailThicknesses[parsed.letter]) {
+          detailThicknesses[parsed.letter] = parsed.espesor;
+        }
+      }
+    } catch {
+      // Non-fatal: still erase stamp boxes cleanly
+    }
+  }
 
   ctx.fillStyle = '#ffffff';
   for (const item of found) {
@@ -1897,7 +2530,12 @@ const eraseIsolatedStampBoxesOnCanvas = (
     ctx.fillRect(lx0, ly0, Math.max(1, lx1 - lx0), Math.max(1, ly1 - ly0));
   }
 
-  return found.length;
+  const orderedLetters = EXTENDED_DETAIL_LETTERS.filter((l) => letterSet.has(l));
+  return {
+    erasedCount: found.length,
+    detailThicknesses,
+    detailLetters: orderedLetters,
+  };
 };
 
 /**
@@ -2141,16 +2779,28 @@ const eraseLowerDetailSubdiagramRowOnCanvas = (
   return false;
 };
 
-export const cleanCroquisImageCanvas = (
+export interface CleanedCroquisCanvasResult {
+  changed: boolean;
+  detailThicknesses: Record<string, string>;
+  detailLetters: DetailLetter[];
+}
+
+export const cleanCroquisImageCanvasWithDetails = (
   ctx: CanvasRenderingContext2D,
   leftPx: number,
   topPx: number,
   rightPx: number,
   bottomPx: number
-): boolean => {
+): CleanedCroquisCanvasResult => {
   const evalErased = eraseTopRightEvaluacionBoxOnCanvas(ctx, leftPx, topPx, rightPx, bottomPx);
   const frameErased = eraseOuterPageFrameLinesOnCanvas(ctx, leftPx, topPx, rightPx, bottomPx);
-  const boxesErased = eraseIsolatedStampBoxesOnCanvas(ctx, leftPx, topPx, rightPx, bottomPx);
+  const stampOutcome = eraseIsolatedStampBoxesAndExtractDetailsOnCanvas(
+    ctx,
+    leftPx,
+    topPx,
+    rightPx,
+    bottomPx
+  );
   const detailRowErased = eraseLowerDetailSubdiagramRowOnCanvas(
     ctx,
     leftPx,
@@ -2158,8 +2808,20 @@ export const cleanCroquisImageCanvas = (
     rightPx,
     bottomPx
   );
-  return evalErased || frameErased || boxesErased > 0 || detailRowErased;
+  return {
+    changed: evalErased || frameErased || stampOutcome.erasedCount > 0 || detailRowErased,
+    detailThicknesses: stampOutcome.detailThicknesses,
+    detailLetters: stampOutcome.detailLetters,
+  };
 };
+
+export const cleanCroquisImageCanvas = (
+  ctx: CanvasRenderingContext2D,
+  leftPx: number,
+  topPx: number,
+  rightPx: number,
+  bottomPx: number
+): boolean => cleanCroquisImageCanvasWithDetails(ctx, leftPx, topPx, rightPx, bottomPx).changed;
 
 export const cleanCroquisDataUrl = async (dataUrl: string): Promise<string | null> => {
   if (!dataUrl || typeof document === 'undefined') return null;
@@ -3149,10 +3811,58 @@ export interface CroquisWithMetadataResult {
   suggestedDescripcion?: string;
 }
 
+const buildDetailMetadataPatchFromThicknesses = (
+  detailThicknesses: Record<string, string>,
+  detailLetters: DetailLetter[],
+  baseBlankReport: ReportData
+): Partial<ReportData> => {
+  const orderedLetters = EXTENDED_DETAIL_LETTERS.filter(
+    (l) => Boolean(detailThicknesses[l]) || detailLetters.includes(l)
+  );
+  if (orderedLetters.length === 0) return {};
+
+  const detallesExtra: Record<string, ExtraDetailZone> = {};
+  for (const letter of orderedLetters) {
+    if (!isCoreDetailLetter(letter)) {
+      detallesExtra[letter] = {
+        espesor: detailThicknesses[letter] || '',
+        status: 'VACIO',
+        longSold: '',
+      };
+    }
+  }
+
+  const patch: Partial<ReportData> = {
+    numeroDetalles: orderedLetters.length,
+    detallesActivos: orderedLetters,
+    detalleAEspesor: detailThicknesses['A'] || '',
+    detalleBEspesor: detailThicknesses['B'] || '',
+    detalleCEspesor: detailThicknesses['C'] || '',
+    detalleDEspesor: detailThicknesses['D'] || '',
+    ...(Object.keys(detallesExtra).length > 0 ? { detallesExtra } : {}),
+  };
+
+  const espesoresEvaluados = computeEspesoresEvaluadosFromDetalles({
+    ...baseBlankReport,
+    ...patch,
+  });
+  if (espesoresEvaluados) {
+    patch.espesoresEvaluados = espesoresEvaluados;
+    const suggested = getSuggestedRangoFromEspesores(espesoresEvaluados);
+    if (suggested) {
+      patch.rangoAplicado = suggested;
+    }
+  }
+
+  return patch;
+};
+
 /**
  * Loads a croquis image or PDF and, when the PDF is a CINTER planilla, also extracts
  * footer measurements (sumatoria longitud soldadura evaluada, espesor ala/placa),
  * evaluated thicknesses, active detail zones (e.g. A, B, C with C=NA), and joint type.
+ * For bitmap croquis images with embedded "X (e= ... mm) [ ]" boxes, extracts the zone
+ * thicknesses before erasing the boxes from the croquis image.
  */
 export const readCroquisFileWithMetadata = async (
   file: File,
@@ -3210,13 +3920,19 @@ export const readCroquisFileWithMetadata = async (
     }
   }
 
-  const imageDataUrl = await readCroquisFileAsDataUrl(file);
+  const rendered = await renderNonCinterCroquisFileToCleanDataUrl(file);
+  const detailPatch = buildDetailMetadataPatchFromThicknesses(
+    rendered.detailThicknesses,
+    rendered.detailLetters,
+    baseBlankReport
+  );
   return {
-    imageDataUrl,
+    imageDataUrl: rendered.imageDataUrl,
     metadataPatch: {
-      croquisCustomImage: imageDataUrl,
+      croquisCustomImage: rendered.imageDataUrl,
       croquisPiezaTipo: 'custom',
       croquisTransform: { x: 0, y: 0, scale: 1 },
+      ...detailPatch,
     },
   };
 };
@@ -3641,7 +4357,11 @@ export interface BatchCroquisImageImportOutcome {
 
 export const applyImportedCroquisImagesToObras = (
   currentObras: ObraItem[],
-  items: Array<{ meta: ParsedCroquisImageMeta; imageDataUrl: string }>,
+  items: Array<{
+    meta: ParsedCroquisImageMeta;
+    imageDataUrl: string;
+    metadataPatch?: Partial<ReportData>;
+  }>,
   baseBlankReport: ReportData,
   options?: {
     fixedObraId?: string;
@@ -3663,7 +4383,7 @@ export const applyImportedCroquisImagesToObras = (
   });
 
   for (const item of items) {
-    const { meta, imageDataUrl } = item;
+    const { meta, imageDataUrl, metadataPatch } = item;
 
     // 1. Resolve target Obra
     let obraIdx = -1;
@@ -3726,7 +4446,7 @@ export const applyImportedCroquisImagesToObras = (
           empalmeATope: isEmpalme,
           croquisPiezaTipo: isEmpalme ? 'chapa_tope' : 'columna_laminada',
           croquisCustomImage: null,
-          numeroDetalles: isEmpalme ? 2 : 4,
+          numeroDetalles: metadataPatch?.numeroDetalles ?? (isEmpalme ? 2 : 4),
           piezas: [],
         };
         nextCaratulas.push(newCar);
@@ -3748,10 +4468,55 @@ export const applyImportedCroquisImagesToObras = (
       if (existingIdx !== -1) {
         const existing = workingPiezas[existingIdx];
         const baseReport = buildReportForPieza(targetObra, targetCar, existing, baseBlankReport);
+        const patchExtra = metadataPatch?.detallesExtra;
+        const mergedExtra =
+          patchExtra || baseReport.detallesExtra
+            ? (() => {
+                const combined: Record<string, ExtraDetailZone> = {
+                  ...(baseReport.detallesExtra || {}),
+                };
+                if (patchExtra) {
+                  for (const [k, v] of Object.entries(patchExtra)) {
+                    const prev = combined[k];
+                    combined[k] = {
+                      espesor: v.espesor || prev?.espesor || '',
+                      status: prev?.status && prev.status !== 'VACIO' ? prev.status : v.status,
+                      longSold: prev?.longSold || v.longSold || '',
+                    };
+                  }
+                }
+                return combined;
+              })()
+            : undefined;
         workingPiezas[existingIdx] = {
           ...existing,
           reportData: {
             ...baseReport,
+            ...(metadataPatch?.detallesActivos
+              ? {
+                  detallesActivos: metadataPatch.detallesActivos,
+                  numeroDetalles: metadataPatch.numeroDetalles ?? metadataPatch.detallesActivos.length,
+                }
+              : {}),
+            ...(mergedExtra ? { detallesExtra: mergedExtra } : {}),
+            ...(metadataPatch?.detalleAEspesor !== undefined
+              ? { detalleAEspesor: metadataPatch.detalleAEspesor || baseReport.detalleAEspesor }
+              : {}),
+            ...(metadataPatch?.detalleBEspesor !== undefined
+              ? { detalleBEspesor: metadataPatch.detalleBEspesor || baseReport.detalleBEspesor }
+              : {}),
+            ...(metadataPatch?.detalleCEspesor !== undefined
+              ? { detalleCEspesor: metadataPatch.detalleCEspesor || baseReport.detalleCEspesor }
+              : {}),
+            ...(metadataPatch?.detalleDEspesor !== undefined
+              ? { detalleDEspesor: metadataPatch.detalleDEspesor || baseReport.detalleDEspesor }
+              : {}),
+            ...(metadataPatch?.espesoresEvaluados
+              ? { espesoresEvaluados: metadataPatch.espesoresEvaluados }
+              : {}),
+            ...(metadataPatch?.rangoAplicado
+              ? { rangoAplicado: metadataPatch.rangoAplicado }
+              : {}),
             croquisPiezaTipo: 'custom',
             croquisCustomImage: imageDataUrl,
             croquisTransform: existing.reportData?.croquisTransform || {
@@ -3770,6 +4535,7 @@ export const applyImportedCroquisImagesToObras = (
           ensayoNumero: '',
           reportData: {
             ...baseBlankReport,
+            ...(metadataPatch || {}),
             obra: targetObra.nombre,
             caratula: targetCar.letra,
             identificacionPieza: ident,

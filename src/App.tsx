@@ -974,6 +974,8 @@ export default function App() {
     showToast(
       metadataPatch?.sumatoriaLongitudSoldadura
         ? `Croquis y datos cargados (Sumatoria: ${metadataPatch.sumatoriaLongitudSoldadura} mm)`
+        : metadataPatch?.espesoresEvaluados
+        ? `Croquis y espesores de detalle cargados (${metadataPatch.espesoresEvaluados} mm)`
         : 'Croquis cargado correctamente en la Página 2'
     );
   };

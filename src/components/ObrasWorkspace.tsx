@@ -32,7 +32,7 @@ import {
   parsePiezasFromFile,
   parsePiezasFromText,
   readClientLogoFileAsDataUrl,
-  readCroquisFileAsDataUrl,
+  readCroquisFileWithMetadata,
   reconcileCaratulaHojasResumen,
   sortPiezasForCaratula,
   SOLDADORES_CALIFICADOS,
@@ -507,11 +507,17 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     const file = e.target.files?.[0];
     if (!file || !selectedObra || !uploadTargetCaratulaId) return;
     try {
-      const dataUrl = await readCroquisFileAsDataUrl(file);
-      if (dataUrl) {
+      const { imageDataUrl, metadataPatch } = await readCroquisFileWithMetadata(
+        file,
+        blankReport
+      );
+      if (imageDataUrl) {
         handleUpdateCaratula(selectedObra.id, uploadTargetCaratulaId, {
           croquisPiezaTipo: 'custom',
-          croquisCustomImage: dataUrl,
+          croquisCustomImage: imageDataUrl,
+          ...(metadataPatch.numeroDetalles
+            ? { numeroDetalles: metadataPatch.numeroDetalles }
+            : {}),
         });
         onNotify('Croquis base asignado a la carátula');
       }
@@ -548,8 +554,11 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
     setIsImportingCroquis(true);
     try {
-      const parsedItems: Array<{ meta: ParsedCroquisImageMeta; imageDataUrl: string }> =
-        [];
+      const parsedItems: Array<{
+        meta: ParsedCroquisImageMeta;
+        imageDataUrl: string;
+        metadataPatch?: Partial<ReportData>;
+      }> = [];
       const invalidNames: string[] = [];
 
       const fbObra = scope?.fallbackObraNombre ?? selectedObra?.nombre ?? '';
@@ -566,9 +575,12 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           continue;
         }
         try {
-          const imageDataUrl = await readCroquisFileAsDataUrl(file);
+          const { imageDataUrl, metadataPatch } = await readCroquisFileWithMetadata(
+            file,
+            blankReport
+          );
           if (imageDataUrl) {
-            parsedItems.push({ meta, imageDataUrl });
+            parsedItems.push({ meta, imageDataUrl, metadataPatch });
           }
         } catch (fileErr) {
           console.error(`Error leyendo croquis ${file.name}`, fileErr);
@@ -662,12 +674,17 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       let logosAssignedCount = 0;
 
       const parsedPdfs: ParsedPdfPlanillaResult[] = [];
-      const parsedCroquisImages: Array<{ meta: ParsedCroquisImageMeta; imageDataUrl: string }> = [];
+      const parsedCroquisImages: Array<{
+        meta: ParsedCroquisImageMeta;
+        imageDataUrl: string;
+        metadataPatch?: Partial<ReportData>;
+      }> = [];
       const caratulaBaseItems: Array<{
         obraNombre: string;
         obraExplicit: boolean;
         caratulaLetra: string;
         imageDataUrl: string;
+        numeroDetalles?: number;
       }> = [];
       const logoItems: Array<{
         meta: ParsedLogoMeta;
@@ -762,9 +779,16 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           const baseCarMeta = parseCaratulaBaseImageFilename(file.name, fbObra);
           if (baseCarMeta) {
             try {
-              const imageDataUrl = await readCroquisFileAsDataUrl(file);
+              const { imageDataUrl, metadataPatch } = await readCroquisFileWithMetadata(
+                file,
+                blankReport
+              );
               if (imageDataUrl) {
-                caratulaBaseItems.push({ ...baseCarMeta, imageDataUrl });
+                caratulaBaseItems.push({
+                  ...baseCarMeta,
+                  imageDataUrl,
+                  numeroDetalles: metadataPatch.numeroDetalles,
+                });
                 if (baseCarMeta.obraNombre) {
                   recordSubtreeObra(folderCtx.parentSubtreeKey, baseCarMeta.obraNombre);
                 }
@@ -778,9 +802,12 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           const croquisMeta = parseCroquisImageFilename(file.name, fbObra, fbCar);
           if (croquisMeta) {
             try {
-              const imageDataUrl = await readCroquisFileAsDataUrl(file);
+              const { imageDataUrl, metadataPatch } = await readCroquisFileWithMetadata(
+                file,
+                blankReport
+              );
               if (imageDataUrl) {
-                parsedCroquisImages.push({ meta: croquisMeta, imageDataUrl });
+                parsedCroquisImages.push({ meta: croquisMeta, imageDataUrl, metadataPatch });
                 if (croquisMeta.obraNombre) {
                   recordSubtreeObra(folderCtx.parentSubtreeKey, croquisMeta.obraNombre);
                 }
@@ -796,9 +823,16 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           const baseCarMeta = parseCaratulaBaseImageFilename(file.name, fbObra);
           if (baseCarMeta) {
             try {
-              const imageDataUrl = await readCroquisFileAsDataUrl(file);
+              const { imageDataUrl, metadataPatch } = await readCroquisFileWithMetadata(
+                file,
+                blankReport
+              );
               if (imageDataUrl) {
-                caratulaBaseItems.push({ ...baseCarMeta, imageDataUrl });
+                caratulaBaseItems.push({
+                  ...baseCarMeta,
+                  imageDataUrl,
+                  numeroDetalles: metadataPatch.numeroDetalles,
+                });
                 if (baseCarMeta.obraNombre) {
                   recordSubtreeObra(folderCtx.parentSubtreeKey, baseCarMeta.obraNombre);
                 }
@@ -831,9 +865,12 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           const croquisPdfMeta = parseCroquisImageFilename(file.name, fbObra, fbCar);
           if (croquisPdfMeta) {
             try {
-              const imageDataUrl = await readCroquisFileAsDataUrl(file);
+              const { imageDataUrl, metadataPatch } = await readCroquisFileWithMetadata(
+                file,
+                blankReport
+              );
               if (imageDataUrl) {
-                parsedCroquisImages.push({ meta: croquisPdfMeta, imageDataUrl });
+                parsedCroquisImages.push({ meta: croquisPdfMeta, imageDataUrl, metadataPatch });
                 if (croquisPdfMeta.obraNombre) {
                   recordSubtreeObra(folderCtx.parentSubtreeKey, croquisPdfMeta.obraNombre);
                 }
@@ -939,7 +976,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
             empalmeATope: isEmpalme,
             croquisPiezaTipo: 'custom',
             croquisCustomImage: baseCar.imageDataUrl,
-            numeroDetalles: isEmpalme ? 2 : 4,
+            numeroDetalles: baseCar.numeroDetalles ?? (isEmpalme ? 2 : 4),
             piezas: [],
           };
           nextCaratulas.push(newCar);
@@ -950,6 +987,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
             ...nextCaratulas[carIdx],
             croquisPiezaTipo: 'custom',
             croquisCustomImage: baseCar.imageDataUrl,
+            ...(baseCar.numeroDetalles ? { numeroDetalles: baseCar.numeroDetalles } : {}),
           };
         }
         touchedCaratulaIds.add(nextCaratulas[carIdx].id);
