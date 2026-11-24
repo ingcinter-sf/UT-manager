@@ -63,23 +63,35 @@ export const loadReportFromIDB = (): Promise<ReportData | null> =>
   idbGet<ReportData>(KEY_REPORT);
 
 export const persistObras = async (obras: ObraItem[]): Promise<boolean> => {
-  const idbOk = await idbSet(KEY_OBRAS, obras);
+  let lsOk = false;
   try {
     localStorage.setItem(OBRAS_STORAGE_KEY, JSON.stringify(obras));
-    return true;
+    lsOk = true;
   } catch (err) {
+    try {
+      localStorage.removeItem(OBRAS_STORAGE_KEY);
+    } catch {
+      // Ignore storage removal errors
+    }
     console.warn('localStorage quota exceeded for obras, persisted in IndexedDB:', err);
-    return idbOk;
   }
+  const idbOk = await idbSet(KEY_OBRAS, obras);
+  return lsOk || idbOk;
 };
 
 export const persistReport = async (report: ReportData): Promise<boolean> => {
-  const idbOk = await idbSet(KEY_REPORT, report);
+  let lsOk = false;
   try {
     localStorage.setItem(REPORT_STORAGE_KEY, JSON.stringify(report));
-    return true;
+    lsOk = true;
   } catch (err) {
+    try {
+      localStorage.removeItem(REPORT_STORAGE_KEY);
+    } catch {
+      // Ignore storage removal errors
+    }
     console.warn('localStorage quota exceeded for report, persisted in IndexedDB:', err);
-    return idbOk;
   }
+  const idbOk = await idbSet(KEY_REPORT, report);
+  return lsOk || idbOk;
 };

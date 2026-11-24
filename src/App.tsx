@@ -182,14 +182,6 @@ const mergeWithSeededObras = (parsed: ObraItem[]): ObraItem[] => {
     return nextObra;
   });
 
-  for (const seed of initialObras) {
-    const exists = merged.some(
-      (o: ObraItem) => (o.nombre || '').trim().toUpperCase() === seed.nombre.trim().toUpperCase()
-    );
-    if (!exists) {
-      merged.unshift(seed);
-    }
-  }
   return merged;
 };
 
@@ -225,9 +217,9 @@ export default function App() {
   const [obras, setObras] = useState<ObraItem[]>(() => {
     try {
       const saved = localStorage.getItem(OBRAS_STORAGE_KEY);
-      if (saved) {
+      if (saved !== null) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           return mergeWithSeededObras(parsed);
         }
       }
@@ -235,7 +227,7 @@ export default function App() {
       console.warn('Could not load obras from localStorage', e);
     }
     const seed = readOfflineSeed();
-    if (seed && Array.isArray(seed.obras) && seed.obras.length > 0) {
+    if (seed && Array.isArray(seed.obras)) {
       return mergeWithSeededObras(seed.obras);
     }
     return initialObras;
@@ -310,12 +302,13 @@ export default function App() {
       if (cancelled) return;
 
       hydratedObrasRef.current = true;
+      const hasValidIdbObras = Array.isArray(idbObras);
       const resolvedObras =
-        Array.isArray(idbObras) && idbObras.length > 0 && !hasUserEditedObrasRef.current
+        hasValidIdbObras && !hasUserEditedObrasRef.current
           ? mergeWithSeededObras(idbObras)
           : obrasRef.current;
 
-      if (Array.isArray(idbObras) && idbObras.length > 0 && !hasUserEditedObrasRef.current) {
+      if (hasValidIdbObras && !hasUserEditedObrasRef.current) {
         setObras(resolvedObras);
       } else {
         void persistObras(resolvedObras);
@@ -1238,6 +1231,15 @@ export default function App() {
               onChangeObras={(updated) => {
                 hasUserEditedObrasRef.current = true;
                 setObras(updated);
+                void persistObras(updated);
+                if (
+                  activePiezaId &&
+                  !updated.some((o) =>
+                    o.caratulas.some((c) => c.piezas.some((p) => p.id === activePiezaId))
+                  )
+                ) {
+                  setActivePiezaId(null);
+                }
               }}
               selectedObraId={selectedObraId}
               setSelectedObraId={setSelectedObraId}
