@@ -106,11 +106,8 @@ const ESTADO_META: Record<
 };
 
 const CROQUIS_LABELS: Record<ReportData['croquisPiezaTipo'], string> = {
-  columna_laminada: 'Columna Laminada',
-  columna_els: 'Columna ELS',
-  viga_i: 'Viga Armada I / Doble T',
-  chapa_tope: 'Unión de Chapa a Tope',
-  custom: 'Plano / Croquis Personalizado',
+  empalme_tope_wah: 'Empalme a tope WAH',
+  custom: 'Croquis Personalizado',
 };
 
 export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
@@ -232,9 +229,9 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           : `Alcance Carátula ${letra}`,
       cordonesSoldaduraPC: letra !== 'B',
       empalmeATope: letra === 'B',
-      croquisPiezaTipo: letra === 'B' ? 'chapa_tope' : 'columna_laminada',
+      croquisPiezaTipo: letra === 'B' ? 'empalme_tope_wah' : 'custom',
       croquisCustomImage: null,
-      numeroDetalles: letra === 'B' ? 2 : 4,
+      numeroDetalles: letra === 'B' ? 3 : 4,
       piezas: [],
     }));
 
@@ -442,9 +439,9 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       titulo,
       cordonesSoldaduraPC: newCarPC,
       empalmeATope: newCarEmpalme,
-      croquisPiezaTipo: newCarEmpalme ? 'chapa_tope' : 'columna_laminada',
+      croquisPiezaTipo: newCarEmpalme ? 'empalme_tope_wah' : 'custom',
       croquisCustomImage: null,
-      numeroDetalles: newCarEmpalme ? 2 : 4,
+      numeroDetalles: newCarEmpalme ? 3 : 4,
       piezas: [],
     };
 
@@ -478,9 +475,19 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     patch: Partial<CaratulaConfig>
   ) => {
     updateObra(obraId, (o) => {
-      const nextCaratulas = o.caratulas.map((c) =>
-        c.id === caratulaId ? { ...c, ...patch } : c
-      );
+      const nextCaratulas = o.caratulas.map((c) => {
+        if (c.id !== caratulaId) return c;
+        const nextEmpalme = patch.empalmeATope ?? c.empalmeATope;
+        const autoCroquis =
+          'empalmeATope' in patch && !('croquisPiezaTipo' in patch) && !c.croquisCustomImage
+            ? {
+                croquisPiezaTipo: (nextEmpalme
+                  ? 'empalme_tope_wah'
+                  : 'custom') as ReportData['croquisPiezaTipo'],
+              }
+            : {};
+        return { ...c, ...patch, ...autoCroquis };
+      });
       const updatedCar = nextCaratulas.find((c) => c.id === caratulaId);
       return {
         ...o,
@@ -1530,7 +1537,9 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               )}
               {selectedCaratula.empalmeATope && <span>Empalme a tope</span>}
               <span aria-hidden="true">·</span>
-              <span>Croquis: {CROQUIS_LABELS[selectedCaratula.croquisPiezaTipo]}</span>
+              <span>
+                Croquis: {CROQUIS_LABELS[selectedCaratula.croquisPiezaTipo] || 'Croquis Personalizado'}
+              </span>
             </div>
           </div>
 
@@ -3034,11 +3043,22 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                             <input
                               type="checkbox"
                               checked={car.empalmeATope}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                const checked = e.target.checked;
                                 handleUpdateCaratula(selectedObra.id, car.id, {
-                                  empalmeATope: e.target.checked,
-                                })
-                              }
+                                  empalmeATope: checked,
+                                  ...(!car.croquisCustomImage
+                                    ? {
+                                        croquisPiezaTipo: checked
+                                          ? 'empalme_tope_wah'
+                                          : 'custom',
+                                      }
+                                    : {}),
+                                  ...(checked && car.numeroDetalles === 2
+                                    ? { numeroDetalles: 3 }
+                                    : {}),
+                                });
+                              }}
                               className="accent-blue-600"
                             />
                           </label>
@@ -3049,18 +3069,17 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                             </label>
                             <select
                               value={car.croquisPiezaTipo}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                const nextTipo = e.target.value as ReportData['croquisPiezaTipo'];
                                 handleUpdateCaratula(selectedObra.id, car.id, {
-                                  croquisPiezaTipo: e.target.value as ReportData['croquisPiezaTipo'],
-                                })
-                              }
+                                  croquisPiezaTipo: nextTipo,
+                                  ...(nextTipo !== 'custom' ? { croquisCustomImage: null } : {}),
+                                });
+                              }}
                               className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-white"
                             >
-                              <option value="columna_laminada">Columna Laminada</option>
-                              <option value="columna_els">Columna ELS</option>
-                              <option value="viga_i">Viga Armada I / Doble T</option>
-                              <option value="chapa_tope">Unión de Chapa a Tope</option>
-                              <option value="custom">Plano Personalizado</option>
+                              <option value="empalme_tope_wah">Empalme a tope WAH</option>
+                              <option value="custom">Subir croquis personalizado</option>
                             </select>
                           </div>
                         </div>

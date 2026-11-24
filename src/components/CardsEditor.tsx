@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { DetailStatus, EnsayoRow, ReportData } from '../types';
 import {
   buildDetailZonePatch,
@@ -15,8 +15,10 @@ import {
   hasEnsayoRowData,
   isCoreDetailLetter,
   normalizeCorrelativeFallas,
+  readCroquisFileWithMetadata,
   SOLDADORES_CALIFICADOS,
 } from '../utils';
+import { blankReport } from '../initialData';
 import {
   Building2,
   Cpu,
@@ -34,6 +36,7 @@ import {
   Wrench,
   ChevronDown,
   ChevronUp,
+  Upload,
 } from 'lucide-react';
 
 interface CardsEditorProps {
@@ -190,6 +193,34 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   const [isHeaderExpanded, setIsHeaderExpanded] = useState(
     () => !(data.obra.trim() && data.identificacionPieza.trim())
   );
+  const croquisFileInputRef = useRef<HTMLInputElement>(null);
+
+  const handlePieceCroquisUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const { imageDataUrl, metadataPatch, suggestedDescripcion } =
+        await readCroquisFileWithMetadata(file, blankReport);
+      if (imageDataUrl) {
+        const shouldApplyDesc =
+          Boolean(suggestedDescripcion) &&
+          (!data.descripcionPieza?.trim() ||
+            data.descripcionPieza === 'Columna Laminada' ||
+            data.descripcionPieza.startsWith('Alcance Carátula'));
+        onChange({
+          ...metadataPatch,
+          croquisCustomImage: imageDataUrl,
+          croquisPiezaTipo: 'custom',
+          croquisTransform: { x: 0, y: 0, scale: 1 },
+          ...(shouldApplyDesc ? { descripcionPieza: suggestedDescripcion } : {}),
+        });
+      }
+    } catch (err) {
+      console.error('Error cargando croquis PDF/imagen', err);
+    } finally {
+      e.target.value = '';
+    }
+  };
 
   useEffect(() => {
     setMinVisibleRows(0);
@@ -1126,19 +1157,60 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
           <div className="p-5 space-y-5 text-xs">
             {/* Selector de tipo de croquis */}
             <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-slate-700">Esquema / Croquis de Pieza:</span>
                 <select
                   value={data.croquisPiezaTipo}
-                  onChange={(e) => onChange({ croquisPiezaTipo: e.target.value as any })}
+                  onChange={(e) => {
+                    const nextTipo = e.target.value as ReportData['croquisPiezaTipo'];
+                    onChange({
+                      croquisPiezaTipo: nextTipo,
+                      croquisTransform: { x: 0, y: 0, scale: 1 },
+                      ...(nextTipo !== 'custom' ? { croquisCustomImage: null } : {}),
+                    });
+                  }}
                   className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-semibold text-slate-800 focus:ring-1 focus:ring-blue-500"
                 >
-                  <option value="columna_laminada">Columna Laminada</option>
-                  <option value="columna_els">Columna ELS</option>
-                  <option value="viga_i">Viga Armada I / Doble T</option>
-                  <option value="chapa_tope">Unión de Chapa a Tope</option>
-                  <option value="custom">Subir Plano Personalizado (en Vista Previa)</option>
+                  <option value="empalme_tope_wah">Empalme a tope WAH</option>
+                  <option value="custom">Subir croquis (solo esta pieza)</option>
                 </select>
+                {data.croquisPiezaTipo === 'custom' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => croquisFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 bg-white border border-slate-300 hover:bg-blue-50 hover:border-blue-400 px-2.5 py-1.5 rounded-lg font-semibold text-slate-700 hover:text-blue-700 transition-colors"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-blue-600" />
+                      <span>
+                        {data.croquisCustomImage ? 'Cambiar croquis' : 'Subir PDF / imagen'}
+                      </span>
+                    </button>
+                    {data.croquisCustomImage && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            croquisCustomImage: null,
+                            croquisTransform: { x: 0, y: 0, scale: 1 },
+                          })
+                        }
+                        title="Quitar croquis cargado de esta pieza"
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-semibold"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Quitar</span>
+                      </button>
+                    )}
+                  </>
+                )}
+                <input
+                  ref={croquisFileInputRef}
+                  type="file"
+                  accept="image/*,.pdf,application/pdf"
+                  className="hidden"
+                  onChange={handlePieceCroquisUpload}
+                />
               </div>
 
               <div className="flex items-center gap-2">

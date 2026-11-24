@@ -29,6 +29,7 @@ import {
   isPiezaEvaluada,
   isReportEvaluado,
   normalizeCorrelativeFallas,
+  normalizeCroquisPiezaTipo,
   reconcileCaratulaHojasResumen,
   sortPiezasForCaratula,
   syncCaratulaAfterPiezaControl,
@@ -77,6 +78,11 @@ const ensureCorrelativeFallas = (data: ReportData): ReportData => {
 
   return {
     ...synced,
+    croquisPiezaTipo: normalizeCroquisPiezaTipo(
+      synced.croquisPiezaTipo,
+      synced.empalmeATope,
+      Boolean(synced.croquisCustomImage)
+    ),
     espesoresEvaluados: nextEspesores,
     rangoAplicado: shouldUseComputedRango ? computedRango || '' : formattedExistingRango,
   };
@@ -104,35 +110,51 @@ const mergeWithSeededObras = (parsed: ObraItem[]): ObraItem[] => {
         (sc) => sc.letra.trim().toUpperCase() === car.letra.trim().toUpperCase()
       );
       const patchedPiezas = car.piezas.map((p) => {
-        if (
-          p.reportData &&
+        if (!p.reportData) return p;
+        const normalizedTipo = normalizeCroquisPiezaTipo(
+          p.reportData.croquisPiezaTipo,
+          p.reportData.empalmeATope ?? car.empalmeATope,
+          Boolean(p.reportData.croquisCustomImage)
+        );
+        const needsDefaults =
           !p.reportData.resultadoEnsayo &&
           !p.reportData.fechaEvaluacion &&
-          (!p.reportData.palpadorNormalEvaluacion || !p.reportData.indicacionesNoRelevantes)
-        ) {
+          (!p.reportData.palpadorNormalEvaluacion || !p.reportData.indicacionesNoRelevantes);
+        if (needsDefaults || normalizedTipo !== p.reportData.croquisPiezaTipo) {
           return {
             ...p,
             reportData: {
               ...p.reportData,
-              palpadorNormalEvaluacion: p.reportData.palpadorNormalEvaluacion || 'aceptable',
-              indicacionesNoRelevantes: p.reportData.indicacionesNoRelevantes || 'SI',
+              croquisPiezaTipo: normalizedTipo,
+              ...(needsDefaults
+                ? {
+                    palpadorNormalEvaluacion: p.reportData.palpadorNormalEvaluacion || 'aceptable',
+                    indicacionesNoRelevantes: p.reportData.indicacionesNoRelevantes || 'SI',
+                  }
+                : {}),
             },
           };
         }
         return p;
       });
-      if (
-        seedCar &&
+      const normalizedCarTipo = normalizeCroquisPiezaTipo(
+        car.croquisPiezaTipo,
+        car.empalmeATope,
+        Boolean(car.croquisCustomImage)
+      );
+      return {
+        ...car,
+        croquisPiezaTipo: normalizedCarTipo,
+        ...(car.empalmeATope && !car.croquisCustomImage && car.numeroDetalles === 2
+          ? { numeroDetalles: 3 }
+          : {}),
+        piezas: patchedPiezas,
+        ...(seedCar &&
         car.ultimoEnsayoRegistrado === undefined &&
         seedCar.ultimoEnsayoRegistrado !== undefined
-      ) {
-        return {
-          ...car,
-          piezas: patchedPiezas,
-          ultimoEnsayoRegistrado: seedCar.ultimoEnsayoRegistrado,
-        };
-      }
-      return { ...car, piezas: patchedPiezas };
+          ? { ultimoEnsayoRegistrado: seedCar.ultimoEnsayoRegistrado }
+          : {}),
+      };
     });
 
     // Only inject seeded hojasResumen when field was never initialized (undefined),
@@ -495,6 +517,25 @@ export default function App() {
     hasUserEditedReportRef.current = true;
     setReport((prev) => {
       let next = { ...prev, ...updated };
+      if ('empalmeATope' in updated && updated.empalmeATope && !next.croquisCustomImage) {
+        if (!('croquisPiezaTipo' in updated)) {
+          next.croquisPiezaTipo = 'empalme_tope_wah';
+          next.croquisTransform = { x: 0, y: 0, scale: 1 };
+        }
+      }
+      if (
+        (('empalmeATope' in updated && updated.empalmeATope) ||
+          updated.croquisPiezaTipo === 'empalme_tope_wah') &&
+        next.croquisPiezaTipo === 'empalme_tope_wah' &&
+        !next.detallesActivos &&
+        (!next.detallesExtra || Object.keys(next.detallesExtra).length === 0) &&
+        !next.detalleDEspesor &&
+        (!next.detalleDStatus || next.detalleDStatus === 'VACIO') &&
+        !next.detalleDLongSold &&
+        (next.numeroDetalles === 4 || next.numeroDetalles === 2)
+      ) {
+        next.numeroDetalles = 3;
+      }
       // Always maintain the formula: Ganancia exploración = referencia + transferencia + barrido
       if (
         'gananciaReferencia' in updated ||

@@ -726,6 +726,18 @@ export const calculateGananciaExploracion = (
   return Number.isInteger(total) ? total.toString() : total.toFixed(1);
 };
 
+export const normalizeCroquisPiezaTipo = (
+  tipo: string | undefined,
+  empalmeATope?: boolean,
+  hasCustomImage?: boolean
+): ReportData['croquisPiezaTipo'] => {
+  if (hasCustomImage) return 'custom';
+  if (tipo === 'empalme_tope_wah') return 'empalme_tope_wah';
+  if (tipo === 'custom') return 'custom';
+  if (tipo === 'chapa_tope' || empalmeATope) return 'empalme_tope_wah';
+  return 'custom';
+};
+
 export const buildReportForPieza = (
   obra: ObraItem,
   caratula: CaratulaConfig,
@@ -733,6 +745,7 @@ export const buildReportForPieza = (
   baseBlankReport: ReportData
 ): ReportData => {
   if (pieza.reportData) {
+    const resolvedEmpalme = pieza.reportData.empalmeATope ?? caratula.empalmeATope;
     return {
       ...pieza.reportData,
       obra: obra.nombre,
@@ -742,6 +755,11 @@ export const buildReportForPieza = (
       ensayoNumero: pieza.ensayoNumero || pieza.reportData.ensayoNumero,
       lote: pieza.reportData.lote ?? pieza.lote ?? '',
       fechaReparacion: pieza.reportData.fechaReparacion ?? pieza.fechaReparacion ?? '',
+      croquisPiezaTipo: normalizeCroquisPiezaTipo(
+        pieza.reportData.croquisPiezaTipo,
+        resolvedEmpalme,
+        Boolean(pieza.reportData.croquisCustomImage)
+      ),
     };
   }
 
@@ -761,9 +779,14 @@ export const buildReportForPieza = (
       caratula.empalmeATope && !caratula.cordonesSoldaduraPC
         ? 'Empalme a tope'
         : baseBlankReport.lugarEnsayoTexto,
-    croquisPiezaTipo: caratula.croquisPiezaTipo,
+    croquisPiezaTipo: normalizeCroquisPiezaTipo(
+      caratula.croquisPiezaTipo,
+      caratula.empalmeATope,
+      Boolean(caratula.croquisCustomImage)
+    ),
     croquisCustomImage: caratula.croquisCustomImage ?? null,
-    numeroDetalles: baseBlankReport.numeroDetalles,
+    numeroDetalles:
+      caratula.numeroDetalles || (caratula.empalmeATope ? 3 : baseBlankReport.numeroDetalles),
     indicacionesNoRelevantes: 'SI',
     palpadorNormalEvaluacion: 'aceptable',
     resultadoEnsayo: '',
@@ -1471,9 +1494,9 @@ export const parseObraFromFile = async (file: File): Promise<ObraItem | null> =>
       titulo,
       cordonesSoldaduraPC: isPC,
       empalmeATope: isEmpalme,
-      croquisPiezaTipo: isEmpalme ? 'chapa_tope' : 'columna_laminada',
+      croquisPiezaTipo: isEmpalme ? 'empalme_tope_wah' : 'custom',
       croquisCustomImage: null,
-      numeroDetalles: isEmpalme ? 2 : 4,
+      numeroDetalles: isEmpalme ? 3 : 4,
       ultimoEnsayoRegistrado,
       piezas: [],
     };
@@ -3467,10 +3490,10 @@ const inferCroquisPresetFromDesc = (
   empalmeATope: boolean
 ): ReportData['croquisPiezaTipo'] => {
   const norm = normalizeHeaderKey(descripcion);
-  if (empalmeATope || norm.includes('tope') || norm.includes('chapa')) return 'chapa_tope';
-  if (norm.includes('els')) return 'columna_els';
-  if (norm.includes('viga')) return 'viga_i';
-  return 'columna_laminada';
+  if (empalmeATope || norm.includes('empalme') || norm.includes('tope')) {
+    return 'empalme_tope_wah';
+  }
+  return 'custom';
 };
 
 export interface ParsedPdfPlanillaResult {
@@ -4187,7 +4210,11 @@ export const applyImportedPdfsToObras = (
           '',
         croquisPiezaTipo: item.reportData.croquisCustomImage
           ? 'custom'
-          : existing.reportData?.croquisPiezaTipo || item.reportData.croquisPiezaTipo,
+          : normalizeCroquisPiezaTipo(
+              existing.reportData?.croquisPiezaTipo || item.reportData.croquisPiezaTipo,
+              existing.reportData?.empalmeATope ?? item.empalmeATope,
+              Boolean(existing.reportData?.croquisCustomImage)
+            ),
         croquisCustomImage:
           item.reportData.croquisCustomImage ||
           existing.reportData?.croquisCustomImage ||
@@ -4564,9 +4591,9 @@ export const applyImportedCroquisImagesToObras = (
               : `Alcance Carátula ${carLetra}`,
           cordonesSoldaduraPC: !isEmpalme,
           empalmeATope: isEmpalme,
-          croquisPiezaTipo: isEmpalme ? 'chapa_tope' : 'columna_laminada',
+          croquisPiezaTipo: isEmpalme ? 'empalme_tope_wah' : 'custom',
           croquisCustomImage: null,
-          numeroDetalles: metadataPatch?.numeroDetalles ?? (isEmpalme ? 2 : 4),
+          numeroDetalles: metadataPatch?.numeroDetalles ?? (isEmpalme ? 3 : 4),
           piezas: [],
         };
         nextCaratulas.push(newCar);

@@ -97,7 +97,7 @@ export interface ReportData {
   showResponsableStamp: boolean;
 
   // Página 2 - Croquis y datos adicionales
-  croquisPiezaTipo: 'columna_laminada' | 'columna_els' | 'viga_i' | 'chapa_tope' | 'custom';
+  croquisPiezaTipo: 'empalme_tope_wah' | 'custom';
   croquisCustomImage: string | null;
   croquisTransform?: {
     x: number;
