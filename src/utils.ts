@@ -625,14 +625,62 @@ const extractRangeSortValue = (rangeStr: string): number => {
   return isNaN(num) ? Number.MAX_SAFE_INTEGER : num;
 };
 
+const parseNumericThicknessValue = (raw: string): number | null => {
+  const cleaned = (raw || '')
+    .trim()
+    .replace(/,/g, '.')
+    .replace(/\s*mm$/i, '')
+    .trim();
+  if (!cleaned) return null;
+
+  if (/^\d+(?:\.\d+)?$/.test(cleaned)) {
+    const val = parseFloat(cleaned);
+    return isFinite(val) && val > 0 && val <= 500 ? val : null;
+  }
+
+  const rangeMatch = cleaned.match(/^(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)$/);
+  if (rangeMatch) {
+    const v1 = parseFloat(rangeMatch[1]);
+    const v2 = parseFloat(rangeMatch[2]);
+    const maxVal = Math.max(v1, v2);
+    return isFinite(maxVal) && maxVal > 0 && maxVal <= 500 ? maxVal : null;
+  }
+
+  return null;
+};
+
 export const getThicknessOption = (thickness: string): ThicknessRangeOption | null => {
-  const normalized = (thickness || '').trim().replace(',', '.');
-  return ESPESOR_RANGO_OPTIONS.find((opt) => opt.thickness === normalized) || null;
+  const normalized = (thickness || '')
+    .trim()
+    .replace(/,/g, '.')
+    .replace(/\s*mm$/i, '')
+    .trim();
+  if (!normalized) return null;
+  const exact = ESPESOR_RANGO_OPTIONS.find((opt) => opt.thickness === normalized);
+  if (exact) return exact;
+  if (/^\d+(?:\.\d+)?$/.test(normalized)) {
+    const num = parseFloat(normalized);
+    if (isFinite(num)) {
+      return (
+        ESPESOR_RANGO_OPTIONS.find((opt) => Math.abs(parseFloat(opt.thickness) - num) < 0.001) ||
+        null
+      );
+    }
+  }
+  return null;
+};
+
+export const computeRangeByFormula = (thickness: string): string | null => {
+  const val = parseNumericThicknessValue(thickness);
+  if (val === null) return null;
+  const upper = Math.max(25, Math.ceil((val * 8 - 1e-6) / 25) * 25);
+  return `0 - ${upper}`;
 };
 
 export const getSuggestedRangeByThickness = (thickness: string): string | null => {
   const match = getThicknessOption(thickness);
-  return match ? match.range : null;
+  if (match) return match.range;
+  return computeRangeByFormula(thickness);
 };
 
 export const computeRangoAplicadoFromThicknesses = (thicknesses: string[]): string => {
@@ -2049,7 +2097,7 @@ const readBitmapStampDetailLabel = (
     const cw = crop.x1 - crop.x0 + 1;
     const ch = crop.y1 - crop.y0 + 1;
 
-    // Punctuation heuristics before ZNCC
+    // Punctuation / operator heuristics before ZNCC
     if (
       (allowedChars.has('.') || allowedChars.has(',')) &&
       cw <= Math.max(3, Math.round(lineH * 0.36)) &&
@@ -2059,13 +2107,43 @@ const readBitmapStampDetailLabel = (
       return { char: '.', score: 0.95 };
     }
     if (
+      allowedChars.has('=') &&
+      ch >= 3 &&
+      ch <= Math.max(6, Math.round(lineH * 0.52)) &&
+      cw >= Math.max(3, Math.round(ch * 0.9)) &&
+      crop.y0 >= bandY0 + lineH * 0.16 &&
+      crop.y1 <= bandY1 - lineH * 0.14
+    ) {
+      const rowAvg = (ry: number) => {
+        let s = 0;
+        for (let x = crop.x0; x <= crop.x1; x++) s += darkAt(x, ry);
+        return s / (cw * (crop.peak || 1));
+      };
+      const topInk = rowAvg(crop.y0);
+      const botInk = rowAvg(crop.y1);
+      const midY = Math.floor((crop.y0 + crop.y1) / 2);
+      const midInk = rowAvg(midY);
+      if (topInk >= 0.45 && botInk >= 0.45 && midInk <= Math.min(topInk, botInk) * 0.42) {
+        return { char: '=', score: 0.96 };
+      }
+    }
+    if (
       allowedChars.has('-') &&
-      ch <= Math.max(3, Math.round(lineH * 0.30)) &&
-      cw >= ch * 1.15 &&
-      crop.y0 >= bandY0 + lineH * 0.25 &&
-      crop.y1 <= bandY1 - lineH * 0.22
+      ch <= Math.max(2, Math.round(lineH * 0.24)) &&
+      cw >= ch * 1.35 &&
+      crop.y0 >= bandY0 + lineH * 0.28 &&
+      crop.y1 <= bandY1 - lineH * 0.25
     ) {
       return { char: '-', score: 0.92 };
+    }
+    // Tall narrow parenthesis spans down to descender baseline (unlike digit '1')
+    if (
+      (allowedChars.has('(') || allowedChars.has(')')) &&
+      cw <= Math.max(3, Math.round(lineH * 0.34)) &&
+      ch >= Math.max(7, Math.round(lineH * 0.78)) &&
+      crop.y1 >= bandY1 - 1
+    ) {
+      return { char: allowedChars.has('(') ? '(' : ')', score: 0.90 };
     }
 
     const normDark = (gx: number, gy: number) =>
@@ -2183,13 +2261,17 @@ const readBitmapStampDetailLabel = (
 
   // 2. Parse remaining glyphs "(e= <num> mm)" into value tokens
   const tailCrops = crops.slice(1);
-  const tailChars = tailCrops.map((c) => {
+  const tailChars = tailCrops.map((c, idx) => {
     const isSmallDot =
       c.x1 - c.x0 + 1 <= Math.max(3, Math.round(lineH * 0.36)) &&
       c.y1 - c.y0 + 1 <= Math.max(4, Math.round(lineH * 0.42)) &&
       c.y0 >= bandY0 + lineH * 0.48;
     if (isSmallDot) return { char: '.', score: 0.95 };
-    return classifyCrop(c, new Set(['0','1','2','3','4','5','6','7','8','9','.','-','e','m','(',')','=']));
+    const allowed = new Set(['0','1','2','3','4','5','6','7','8','9','.','-','e','m','(',')','=']);
+    // Avoid confusing rightmost ')' with '(' or '1'
+    if (idx === tailCrops.length - 1) allowed.delete('(');
+    else allowed.delete(')');
+    return classifyCrop(c, allowed);
   });
 
   // Strip leading "(", "e", "=" and trailing "m", ")" tokens
@@ -2206,6 +2288,16 @@ const readBitmapStampDetailLabel = (
     ) {
       startIdx++;
     }
+    // If "(" was found at index 0 and there is a clear space gap after the "(e=" prefix word, jump to the number word
+    if (startIdx <= 2 && tailChars[0]?.char === '(' && tailCrops.length >= 4) {
+      const wordGap = Math.max(2, Math.round(lineH * 0.20));
+      for (let i = 1; i <= Math.min(3, tailCrops.length - 2); i++) {
+        if (tailCrops[i + 1].x0 - tailCrops[i].x1 - 1 >= wordGap) {
+          startIdx = Math.max(startIdx, i + 1);
+          break;
+        }
+      }
+    }
   }
 
   let endIdx = tailChars.length - 1;
@@ -2215,13 +2307,41 @@ const readBitmapStampDetailLabel = (
   ) {
     endIdx--;
   }
+  // If a clear word gap separates the numeric value from a trailing x-height "mm" unit, stop before that gap
+  const unitWordGap = Math.max(3, Math.round(lineH * 0.26));
+  for (let i = startIdx; i < endIdx; i++) {
+    const gap = tailCrops[i + 1].x0 - tailCrops[i].x1 - 1;
+    if (gap >= unitWordGap) {
+      const nextCrop = tailCrops[i + 1];
+      const nextH = nextCrop.y1 - nextCrop.y0 + 1;
+      const nextChar = tailChars[i + 1]?.char;
+      if (
+        nextChar === 'm' ||
+        nextChar === ')' ||
+        (nextH <= lineH * 0.60 && nextCrop.y0 >= bandY0 + Math.round(lineH * 0.25))
+      ) {
+        endIdx = i;
+        break;
+      }
+    }
+  }
 
   if (endIdx < startIdx) return null;
 
-  // Re-classify numeric slice strictly against numeric characters + '.' + '-'
+  // Re-classify numeric slice strictly against numeric characters + '.' + ','
   const numSet = new Set(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', ',']);
   let rawThickness = '';
   for (let i = startIdx; i <= endIdx; i++) {
+    const tc = tailChars[i];
+    if (
+      tc.char === '(' ||
+      tc.char === ')' ||
+      tc.char === '=' ||
+      tc.char === 'e' ||
+      tc.char === 'm'
+    ) {
+      if (tc.score >= 0.72) continue;
+    }
     const res = classifyCrop(tailCrops[i], numSet);
     if (!res.char || res.score < 0.30) continue;
     rawThickness += res.char === ',' ? '.' : res.char;

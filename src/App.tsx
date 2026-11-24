@@ -64,8 +64,8 @@ const ensureCorrelativeFallas = (data: ReportData): ReportData => {
     : withNumbers;
   const computedEspesores = computeEspesoresEvaluadosFromDetalles(synced);
   const nextEspesores = computedEspesores || synced.espesoresEvaluados;
-  const computedRango = computedEspesores
-    ? getSuggestedRangoFromEspesores(computedEspesores)
+  const computedRango = nextEspesores
+    ? getSuggestedRangoFromEspesores(nextEspesores)
     : null;
   const formattedExistingRango = synced.rangoAplicado
     ? formatRangoAplicado(synced.rangoAplicado)

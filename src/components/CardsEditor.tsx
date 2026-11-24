@@ -10,6 +10,7 @@ import {
   getActiveDetailLetters,
   getDetailZoneData,
   getNextAvailableZoneLetter,
+  getSuggestedRangoFromEspesores,
   getThicknessOption,
   hasEnsayoRowData,
   isCoreDetailLetter,
@@ -83,21 +84,32 @@ const DetailCardControl: React.FC<DetailCardControlProps> = ({
             </button>
           )}
         </div>
-        <div className="flex items-center gap-1.5 font-medium text-[11px]">
+        <div className="flex items-center gap-1 font-medium text-[11px]">
           <span className="text-slate-600">e =</span>
-          <select
+          <input
+            type="text"
+            inputMode="decimal"
             value={espesor}
             onChange={(e) => onEspesorChange(e.target.value)}
-            className="border border-slate-300 rounded-lg px-2 py-1 font-bold text-slate-800 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none text-xs"
+            placeholder="mm"
+            className="w-16 text-center border border-slate-300 rounded-lg px-1.5 py-1 font-bold text-slate-800 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none text-xs"
+          />
+          <select
+            value={
+              ESPESOR_RANGO_OPTIONS.some((opt) => opt.thickness === espesor)
+                ? espesor
+                : ''
+            }
+            onChange={(e) => {
+              if (e.target.value) onEspesorChange(e.target.value);
+            }}
+            title="Seleccionar espesor estándar de tabla"
+            className="w-6 border border-slate-300 rounded-lg px-0.5 py-1 font-bold text-slate-600 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none text-xs cursor-pointer"
           >
-            <option value="">-- Seleccionar --</option>
-            {espesor &&
-              !ESPESOR_RANGO_OPTIONS.some((opt) => opt.thickness === espesor) && (
-                <option value={espesor}>{espesor} mm</option>
-              )}
+            <option value="">Tabla...</option>
             {ESPESOR_RANGO_OPTIONS.map((opt) => (
               <option key={opt.thickness} value={opt.thickness}>
-                {opt.thickness} mm
+                {opt.thickness} mm ({opt.inches})
               </option>
             ))}
           </select>
@@ -816,26 +828,37 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                 <label className="block font-semibold text-slate-700 mb-1">
                   Espesores evaluados (mm)
                 </label>
-                <select
-                  value={data.espesoresEvaluados}
-                  onChange={(e) => onChange({ espesoresEvaluados: e.target.value })}
-                  className="w-full border border-slate-300 rounded-lg px-2.5 py-2 font-bold text-slate-800 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none text-xs"
-                >
-                  <option value="">-- Seleccionar --</option>
-                  {data.espesoresEvaluados &&
-                    !ESPESOR_RANGO_OPTIONS.some(
-                      (opt) => opt.thickness === data.espesoresEvaluados
-                    ) && (
-                      <option value={data.espesoresEvaluados}>
-                        {data.espesoresEvaluados} mm
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={data.espesoresEvaluados}
+                    onChange={(e) => onChange({ espesoresEvaluados: e.target.value })}
+                    placeholder="ej. 10.7 o 9.5 / 12.7"
+                    className="w-full border border-slate-300 rounded-lg px-2.5 py-2 font-bold text-slate-800 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none text-xs"
+                  />
+                  <select
+                    value={
+                      ESPESOR_RANGO_OPTIONS.some(
+                        (opt) => opt.thickness === data.espesoresEvaluados
+                      )
+                        ? data.espesoresEvaluados
+                        : ''
+                    }
+                    onChange={(e) => {
+                      if (e.target.value) onChange({ espesoresEvaluados: e.target.value });
+                    }}
+                    title="Seleccionar espesor estándar de tabla"
+                    className="w-7 shrink-0 border border-slate-300 rounded-lg px-1 py-2 font-bold text-slate-600 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none text-xs cursor-pointer"
+                  >
+                    <option value="">Tabla...</option>
+                    {ESPESOR_RANGO_OPTIONS.map((opt) => (
+                      <option key={opt.thickness} value={opt.thickness}>
+                        {opt.thickness} mm ({opt.inches})
                       </option>
-                    )}
-                  {ESPESOR_RANGO_OPTIONS.map((opt) => (
-                    <option key={opt.thickness} value={opt.thickness}>
-                      {opt.thickness} mm
-                    </option>
-                  ))}
-                </select>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
@@ -859,34 +882,53 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                 </div>
                 {(() => {
                   const opt = getThicknessOption(data.espesoresEvaluados);
-                  if (!opt || !opt.altRange) return null;
-                  return (
-                    <div className="flex items-center gap-1.5 mt-1.5">
-                      <span className="text-[10px] text-slate-500">Sugerido:</span>
-                      <button
-                        type="button"
-                        onClick={() => onChange({ rangoAplicado: opt.range })}
-                        className={`text-[10px] px-2 py-0.5 rounded border font-bold ${
-                          data.rangoAplicado === opt.range
-                            ? 'bg-blue-600 text-white border-blue-700'
-                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                        }`}
-                      >
-                        {opt.range} mm
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onChange({ rangoAplicado: opt.altRange })}
-                        className={`text-[10px] px-2 py-0.5 rounded border font-bold ${
-                          data.rangoAplicado === opt.altRange
-                            ? 'bg-blue-600 text-white border-blue-700'
-                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                        }`}
-                      >
-                        o {opt.altRange} mm
-                      </button>
-                    </div>
-                  );
+                  if (opt && opt.altRange) {
+                    return (
+                      <div className="flex items-center gap-1.5 mt-1.5">
+                        <span className="text-[10px] text-slate-500">Sugerido:</span>
+                        <button
+                          type="button"
+                          onClick={() => onChange({ rangoAplicado: opt.range })}
+                          className={`text-[10px] px-2 py-0.5 rounded border font-bold ${
+                            data.rangoAplicado === opt.range
+                              ? 'bg-blue-600 text-white border-blue-700'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          {opt.range} mm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onChange({ rangoAplicado: opt.altRange })}
+                          className={`text-[10px] px-2 py-0.5 rounded border font-bold ${
+                            data.rangoAplicado === opt.altRange
+                              ? 'bg-blue-600 text-white border-blue-700'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          o {opt.altRange} mm
+                        </button>
+                      </div>
+                    );
+                  }
+                  const computed = !opt
+                    ? getSuggestedRangoFromEspesores(data.espesoresEvaluados)
+                    : null;
+                  if (computed && data.rangoAplicado !== computed) {
+                    return (
+                      <div className="flex items-center gap-1.5 mt-1.5">
+                        <span className="text-[10px] text-slate-500">Calculado:</span>
+                        <button
+                          type="button"
+                          onClick={() => onChange({ rangoAplicado: computed })}
+                          className="text-[10px] px-2 py-0.5 rounded border font-bold bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
+                        >
+                          {computed} mm
+                        </button>
+                      </div>
+                    );
+                  }
+                  return null;
                 })()}
               </div>
             </div>

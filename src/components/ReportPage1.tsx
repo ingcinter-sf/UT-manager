@@ -460,30 +460,27 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
               <div>(mm)</div>
             </div>
             <div className="flex-1 p-0.5 flex items-center justify-center">
-              <select
+              <input
+                type="text"
+                inputMode="decimal"
+                list="cinter-espesores-datalist"
                 value={data.espesoresEvaluados}
                 onChange={(e) => onChange({ espesoresEvaluados: e.target.value })}
-                className={`w-full text-center font-bold bg-transparent focus:bg-yellow-50 focus:outline-none cursor-pointer print:appearance-none ${
+                className={`w-full text-center font-bold bg-transparent focus:bg-yellow-50 focus:outline-none ${
                   (data.espesoresEvaluados || '').length > 14
                     ? 'text-[9px]'
                     : (data.espesoresEvaluados || '').length > 8
                     ? 'text-[10px]'
                     : 'text-[11px]'
                 }`}
-              >
-                <option value=""></option>
-                {data.espesoresEvaluados &&
-                  !ESPESOR_RANGO_OPTIONS.some(
-                    (opt) => opt.thickness === data.espesoresEvaluados
-                  ) && (
-                    <option value={data.espesoresEvaluados}>{data.espesoresEvaluados}</option>
-                  )}
+              />
+              <datalist id="cinter-espesores-datalist">
                 {ESPESOR_RANGO_OPTIONS.map((opt) => (
                   <option key={opt.thickness} value={opt.thickness}>
-                    {opt.thickness}
+                    {opt.thickness} mm ({opt.inches})
                   </option>
                 ))}
-              </select>
+              </datalist>
             </div>
           </div>
         </div>
