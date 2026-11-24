@@ -134,7 +134,8 @@ export const readCroquisFileAsDataUrl = async (file: File): Promise<string> => {
   const candidateFullText = candidateRows.map((r) => r.text).join('\n');
   const isCinterCroquisPage =
     /Croquis de pieza ensayada/i.test(candidateFullText) ||
-    (/Espesor Ala/i.test(candidateFullText) && !/TABLA REGISTRO DE INDICACIONES/i.test(candidateFullText));
+    (/Espesor\s+(?:Ala|alma|Placa)/i.test(candidateFullText) &&
+      !/TABLA REGISTRO DE INDICACIONES/i.test(candidateFullText));
   if (isCinterCroquisPage) {
     const hasMultiZone =
       /\bZONA\s*[12]\b/i.test(candidateFullText) ||
@@ -1972,6 +1973,174 @@ const eraseOuterPageFrameLinesOnCanvas = (
   return changed;
 };
 
+/**
+ * Detects and erases a detached lower row of 2..8 compact labeled detail sub-diagrams
+ * (e.g. separate "A", "C", "B" joint detail sketches placed below the main beam croquis
+ * separated by a clean horizontal white moat) while preserving single splice details or
+ * full multi-zone truss views.
+ */
+const eraseLowerDetailSubdiagramRowOnCanvas = (
+  ctx: CanvasRenderingContext2D,
+  leftPx: number,
+  topPx: number,
+  rightPx: number,
+  bottomPx: number
+): boolean => {
+  const cropW = rightPx - leftPx;
+  const cropH = bottomPx - topPx;
+  if (cropW < 180 || cropH < 140) return false;
+
+  const fullW = ctx.canvas.width;
+  const fullH = ctx.canvas.height;
+  const pixels = ctx.getImageData(0, 0, fullW, fullH).data;
+
+  const isInk = (x: number, y: number, thr = 225) => {
+    if (x < leftPx || x >= rightPx || y < topPx || y >= bottomPx) return false;
+    const i = (y * fullW + x) * 4;
+    return pixels[i] < thr && pixels[i + 1] < thr && pixels[i + 2] < thr;
+  };
+
+  interface InkBand {
+    top: number;
+    bottom: number;
+    minX: number;
+    maxX: number;
+  }
+
+  const bands: InkBand[] = [];
+  let inBand = false;
+  let bandStart = 0;
+  let bandMinX = rightPx;
+  let bandMaxX = leftPx;
+  let lastInkY = -1;
+  const vMergeGap = Math.max(8, Math.round(cropH * 0.012));
+
+  for (let y = topPx; y < bottomPx; y++) {
+    let rowHits = 0;
+    let rowMinX = rightPx;
+    let rowMaxX = -1;
+    for (let x = leftPx; x < rightPx; x++) {
+      if (isInk(x, y, 225)) {
+        rowHits++;
+        if (x < rowMinX) rowMinX = x;
+        if (x > rowMaxX) rowMaxX = x;
+      }
+    }
+
+    if (rowHits >= 2) {
+      if (!inBand) {
+        inBand = true;
+        bandStart = y;
+        bandMinX = rowMinX;
+        bandMaxX = rowMaxX;
+      } else {
+        if (rowMinX < bandMinX) bandMinX = rowMinX;
+        if (rowMaxX > bandMaxX) bandMaxX = rowMaxX;
+      }
+      lastInkY = y;
+    } else if (inBand && y - lastInkY > vMergeGap) {
+      if (lastInkY - bandStart + 1 >= 12) {
+        bands.push({ top: bandStart, bottom: lastInkY, minX: bandMinX, maxX: bandMaxX });
+      }
+      inBand = false;
+    }
+  }
+  if (inBand && lastInkY - bandStart + 1 >= 12) {
+    bands.push({ top: bandStart, bottom: lastInkY, minX: bandMinX, maxX: bandMaxX });
+  }
+
+  if (bands.length < 2) return false;
+
+  const lastBand = bands[bands.length - 1];
+  const prevBand = bands[bands.length - 2];
+  const verticalGap = lastBand.top - prevBand.bottom;
+  if (verticalGap < Math.max(14, Math.round(cropH * 0.02))) return false;
+
+  const lastBandH = lastBand.bottom - lastBand.top + 1;
+  if (lastBandH < 48 || lastBandH > Math.min(260, Math.round(cropH * 0.42))) {
+    return false;
+  }
+
+  const upperMaxW = Math.max(...bands.slice(0, -1).map((b) => b.maxX - b.minX + 1));
+
+  // Segment the lower band into horizontal X-clusters
+  const xClusters: Array<{ minX: number; maxX: number; minY: number; maxY: number }> = [];
+  const xMergeGap = Math.max(10, Math.round(cropW * 0.015));
+  let inCluster = false;
+  let cStart = 0;
+  let lastInkX = -1;
+  let cMinY = lastBand.bottom;
+  let cMaxY = lastBand.top;
+
+  for (let x = leftPx; x < rightPx; x++) {
+    let colMinY = lastBand.bottom + 1;
+    let colMaxY = -1;
+    for (let y = lastBand.top; y <= lastBand.bottom; y++) {
+      if (isInk(x, y, 225)) {
+        if (y < colMinY) colMinY = y;
+        if (y > colMaxY) colMaxY = y;
+      }
+    }
+
+    if (colMaxY !== -1) {
+      if (!inCluster) {
+        inCluster = true;
+        cStart = x;
+        cMinY = colMinY;
+        cMaxY = colMaxY;
+      } else {
+        if (colMinY < cMinY) cMinY = colMinY;
+        if (colMaxY > cMaxY) cMaxY = colMaxY;
+      }
+      lastInkX = x;
+    } else if (inCluster && x - lastInkX > xMergeGap) {
+      if (lastInkX - cStart + 1 >= 18) {
+        xClusters.push({ minX: cStart, maxX: lastInkX, minY: cMinY, maxY: cMaxY });
+      }
+      inCluster = false;
+    }
+  }
+  if (inCluster && lastInkX - cStart + 1 >= 18) {
+    xClusters.push({ minX: cStart, maxX: lastInkX, minY: cMinY, maxY: cMaxY });
+  }
+
+  // Must be 2..8 clearly separated compact detail sub-diagrams (single splice detail has 1 cluster)
+  if (xClusters.length < 2 || xClusters.length > 8) return false;
+
+  const maxAllowedClusterW = Math.max(190, Math.round(cropW * 0.25));
+  const maxAllowedClusterH = Math.max(210, Math.round(cropH * 0.36));
+  const minBetweenGap = Math.max(16, Math.round(cropW * 0.02));
+
+  let maxClusterW = 0;
+  for (let i = 0; i < xClusters.length; i++) {
+    const cl = xClusters[i];
+    const cw = cl.maxX - cl.minX + 1;
+    const ch = cl.maxY - cl.minY + 1;
+    if (cw < 24 || cw > maxAllowedClusterW || ch < 36 || ch > maxAllowedClusterH) {
+      return false;
+    }
+    if (cw > maxClusterW) maxClusterW = cw;
+    if (i > 0 && cl.minX - xClusters[i - 1].maxX < minBetweenGap) {
+      return false;
+    }
+  }
+
+  // Main upper croquis must span significantly wider than any individual detail sketch
+  if (upperMaxW < maxClusterW * 1.9) return false;
+
+  ctx.fillStyle = '#ffffff';
+  const ex0 = Math.max(leftPx, lastBand.minX - 6);
+  const ey0 = Math.max(topPx, lastBand.top - 6);
+  const ex1 = Math.min(rightPx, lastBand.maxX + 7);
+  const ey1 = Math.min(bottomPx, lastBand.bottom + 7);
+  if (ex1 > ex0 && ey1 > ey0) {
+    ctx.fillRect(ex0, ey0, ex1 - ex0, ey1 - ey0);
+    return true;
+  }
+
+  return false;
+};
+
 export const cleanCroquisImageCanvas = (
   ctx: CanvasRenderingContext2D,
   leftPx: number,
@@ -1982,7 +2151,14 @@ export const cleanCroquisImageCanvas = (
   const evalErased = eraseTopRightEvaluacionBoxOnCanvas(ctx, leftPx, topPx, rightPx, bottomPx);
   const frameErased = eraseOuterPageFrameLinesOnCanvas(ctx, leftPx, topPx, rightPx, bottomPx);
   const boxesErased = eraseIsolatedStampBoxesOnCanvas(ctx, leftPx, topPx, rightPx, bottomPx);
-  return evalErased || frameErased || boxesErased > 0;
+  const detailRowErased = eraseLowerDetailSubdiagramRowOnCanvas(
+    ctx,
+    leftPx,
+    topPx,
+    rightPx,
+    bottomPx
+  );
+  return evalErased || frameErased || boxesErased > 0 || detailRowErased;
 };
 
 export const cleanCroquisDataUrl = async (dataUrl: string): Promise<string | null> => {
@@ -2709,13 +2885,55 @@ export const parseCinterPdfPlanilla = async (
     }
   }
 
-  // Page 2 fallbacks & footer fields (Espesor Ala, Espesor Placa, Sumatoria, Detalles A-D)
+  // Parse Page 1 "Lugar ensayo" left-column zone letters (e.g. A, C NA, B)
+  const page1LugarLetters: string[] = [];
+  const page1NaZones = new Set<string>();
+  const lugarColHeader = page1Rows
+    .flatMap((r) => r.items)
+    .find((it) => {
+      const k = normalizeHeaderKey(it.str);
+      return (k === 'lugar' || k === 'lugar ensayo') && it.y < 445 && it.y > 380;
+    });
+  const footerEnsayoRow = page1Rows.find((r) =>
+    normalizeHeaderKey(r.text).startsWith('ensayo') && r.y < 140
+  );
+  if (lugarColHeader) {
+    const colX = lugarColHeader.x;
+    const minY = (footerEnsayoRow?.y ?? 100) + 12;
+    const maxY = lugarColHeader.y - 12;
+    for (const row of page1Rows) {
+      if (row.y <= minY || row.y >= maxY) continue;
+      const zoneItem = row.items.find(
+        (it) =>
+          it.x >= colX - 18 &&
+          it.x <= colX + 24 &&
+          /^[A-L]$/i.test(it.str.trim())
+      );
+      if (!zoneItem) continue;
+      const letter = zoneItem.str.trim().toUpperCase();
+      if (!page1LugarLetters.includes(letter)) {
+        page1LugarLetters.push(letter);
+      }
+      const hasNaNeighbor = row.items.some(
+        (it) =>
+          it.x > zoneItem.x + 8 &&
+          it.x <= zoneItem.x + 75 &&
+          /^N\/?A$/i.test(it.str.trim())
+      );
+      if (hasNaNeighbor) {
+        page1NaZones.add(letter);
+      }
+    }
+  }
+
+  // Page 2 fallbacks & footer fields (Espesor Ala, Espesor Placa/Alma, Sumatoria, Detalles A-L)
   let espesorAla = '';
   let espesorPlaca = '';
   let sumatoriaLongitudSoldadura = '';
 
   if (page2Rows.length > 0) {
-    for (const row of page2Rows) {
+    for (let rowIdx = 0; rowIdx < page2Rows.length; rowIdx++) {
+      const row = page2Rows[rowIdx];
       const norm = normalizeHeaderKey(row.text);
       if (!identificacionPieza && norm.startsWith('identificacion:')) {
         const idM = row.text.match(/Identificaci[oó]n:\s*(.+?)(?=\s*\(UT|$)/i);
@@ -2729,21 +2947,51 @@ export const parseCinterPdfPlanilla = async (
         const dM = row.text.match(/Descripci[oó]n:\s*(.+)$/i);
         if (dM) descripcionPieza = dM[1].trim();
       }
-      if (norm.includes('espesor ala')) {
+      if (norm.includes('espesor ala') || norm.includes('espesor placa') || norm.includes('espesor alma')) {
         const alaM = row.text.match(
-          /Espesor Ala\s*\(\s*mm\s*\)\s*:\s*(.+?)(?=\s+Espesor Placa|$)/i
+          /Espesor\s+Ala\s*\(\s*mm\s*\)\s*:\s*(.+?)(?=\s+Espesor\s+(?:Placa|Alma)|$)/i
         );
-        if (alaM) {
+        if (alaM && !espesorAla) {
           espesorAla = alaM[1].replace(/[–—]/g, '-').trim();
         }
-        const placaM = row.text.match(/Espesor Placa\s*\(\s*mm\s*\)\s*:\s*(.+)$/i);
-        if (placaM) {
+        const placaM = row.text.match(
+          /Espesor\s+(?:Placa|Alma)\s*\(\s*mm\s*\)\s*:\s*(.+?)(?=\s+Espesor\s+Ala|$)/i
+        );
+        if (placaM && !espesorPlaca) {
           espesorPlaca = placaM[1].replace(/[–—]/g, '-').trim();
         }
       }
-      if (norm.includes('sumatoria longitud')) {
-        const sumM = row.text.match(/Sumatoria longitud[^:]*:\s*([0-9.,]+)/i);
-        if (sumM) sumatoriaLongitudSoldadura = sumM[1].replace(',', '.');
+      if (norm.includes('sumatoria longitud') || norm.includes('sumatoria long')) {
+        const sumM = row.text.match(
+          /Sumatoria\s+long(?:itud)?[^:\d]*(?::\s*|\s+)([0-9]+(?:[.,][0-9]+)?)/i
+        );
+        if (sumM) {
+          sumatoriaLongitudSoldadura = sumM[1].replace(',', '.');
+        } else {
+          // Handle slight vertical offset between label and numeric value (<= 10 pt)
+          const labelRightX = Math.max(...row.items.map((it) => it.x + it.w));
+          const nearby = page2Rows.filter(
+            (r2, idx2) => idx2 !== rowIdx && Math.abs(r2.y - row.y) <= 10
+          );
+          for (const nr of nearby) {
+            const valItem = nr.items.find(
+              (it) => it.x >= labelRightX - 25 && /^[0-9]+(?:[.,][0-9]+)?$/.test(it.str.trim())
+            );
+            if (valItem) {
+              sumatoriaLongitudSoldadura = valItem.str.trim().replace(',', '.');
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (!sumatoriaLongitudSoldadura) {
+      const fullSumM = page2FullText.match(
+        /Sumatoria\s+long(?:itud)?[^:\d\n]*(?::\s*|\s+)([0-9]+(?:[.,][0-9]+)?)/i
+      );
+      if (fullSumM) {
+        sumatoriaLongitudSoldadura = fullSumM[1].replace(',', '.');
       }
     }
   }
@@ -2777,9 +3025,14 @@ export const parseCinterPdfPlanilla = async (
     /\b[EF]\s*\(\s*e\s*=/i.test(page2FullText);
 
   const detectedLetters = EXTENDED_DETAIL_LETTERS.filter((l) => Boolean(detailThickness[l]));
+  const orderedPage1Letters = EXTENDED_DETAIL_LETTERS.filter((l) =>
+    page1LugarLetters.includes(l)
+  );
   let detallesActivos: DetailLetter[];
   if (detectedLetters.length > 0) {
     detallesActivos = [...detectedLetters];
+  } else if (orderedPage1Letters.length > 0) {
+    detallesActivos = [...orderedPage1Letters];
   } else {
     detallesActivos = ['A', 'B', 'C', 'D'];
   }
@@ -2788,9 +3041,10 @@ export const parseCinterPdfPlanilla = async (
   const detallesExtra: Record<string, ExtraDetailZone> = {};
   for (const letter of detallesActivos) {
     if (!isCoreDetailLetter(letter)) {
+      const isNa = page1NaZones.has(letter);
       detallesExtra[letter] = {
-        espesor: detailThickness[letter] || '',
-        status: 'VACIO',
+        espesor: isNa ? '' : detailThickness[letter] || '',
+        status: isNa ? 'NA' : 'VACIO',
         longSold: '',
       };
     }
@@ -2812,6 +3066,14 @@ export const parseCinterPdfPlanilla = async (
   const fallbackEsp =
     detailThickness.A ||
     (espesoresEvaluados && !espesoresEvaluados.includes('-') ? espesoresEvaluados : '');
+
+  const zoneEsp = (letter: 'A' | 'B' | 'C' | 'D') =>
+    detallesActivos.includes(letter) && !page1NaZones.has(letter)
+      ? detailThickness[letter] || fallbackEsp
+      : '';
+
+  const zoneStatus = (letter: 'A' | 'B' | 'C' | 'D'): DetailStatus =>
+    detallesActivos.includes(letter) && page1NaZones.has(letter) ? 'NA' : 'VACIO';
 
   const reportData: ReportData = {
     ...baseBlankReport,
@@ -2852,14 +3114,14 @@ export const parseCinterPdfPlanilla = async (
     numeroDetalles,
     detallesActivos,
     ...(Object.keys(detallesExtra).length > 0 ? { detallesExtra } : {}),
-    detalleAEspesor: detallesActivos.includes('A') ? detailThickness.A || fallbackEsp : '',
-    detalleBEspesor: detallesActivos.includes('B') ? detailThickness.B || fallbackEsp : '',
-    detalleCEspesor: detallesActivos.includes('C') ? detailThickness.C || fallbackEsp : '',
-    detalleDEspesor: detallesActivos.includes('D') ? detailThickness.D || fallbackEsp : '',
-    detalleAStatus: 'VACIO',
-    detalleBStatus: 'VACIO',
-    detalleCStatus: 'VACIO',
-    detalleDStatus: 'VACIO',
+    detalleAEspesor: zoneEsp('A'),
+    detalleBEspesor: zoneEsp('B'),
+    detalleCEspesor: zoneEsp('C'),
+    detalleDEspesor: zoneEsp('D'),
+    detalleAStatus: zoneStatus('A'),
+    detalleBStatus: zoneStatus('B'),
+    detalleCStatus: zoneStatus('C'),
+    detalleDStatus: zoneStatus('D'),
     espesorAla,
     espesorPlaca,
     sumatoriaLongitudSoldadura,
@@ -2878,6 +3140,84 @@ export const parseCinterPdfPlanilla = async (
     empalmeATope,
     espesoresEvaluados,
     reportData,
+  };
+};
+
+export interface CroquisWithMetadataResult {
+  imageDataUrl: string;
+  metadataPatch: Partial<ReportData>;
+  suggestedDescripcion?: string;
+}
+
+/**
+ * Loads a croquis image or PDF and, when the PDF is a CINTER planilla, also extracts
+ * footer measurements (sumatoria longitud soldadura evaluada, espesor ala/placa),
+ * evaluated thicknesses, active detail zones (e.g. A, B, C with C=NA), and joint type.
+ */
+export const readCroquisFileWithMetadata = async (
+  file: File,
+  baseBlankReport: ReportData
+): Promise<CroquisWithMetadataResult> => {
+  const isPdf =
+    file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
+  if (isPdf) {
+    try {
+      const parsed = await parseCinterPdfPlanilla(file, baseBlankReport);
+      const extractedCroquis = parsed?.reportData?.croquisCustomImage;
+      if (parsed && extractedCroquis) {
+        const rd = parsed.reportData;
+        const metadataPatch: Partial<ReportData> = {
+          croquisCustomImage: extractedCroquis,
+          croquisPiezaTipo: 'custom',
+          croquisTransform: { x: 0, y: 0, scale: 1 },
+          cordonesSoldaduraPC: rd.cordonesSoldaduraPC,
+          empalmeATope: rd.empalmeATope,
+          lugarEnsayoTexto: rd.lugarEnsayoTexto,
+          numeroDetalles: rd.numeroDetalles,
+          detallesActivos: rd.detallesActivos,
+          ...(rd.detallesExtra ? { detallesExtra: rd.detallesExtra } : {}),
+          detalleAEspesor: rd.detalleAEspesor,
+          detalleBEspesor: rd.detalleBEspesor,
+          detalleCEspesor: rd.detalleCEspesor,
+          detalleDEspesor: rd.detalleDEspesor,
+          detalleAStatus: rd.detalleAStatus,
+          detalleBStatus: rd.detalleBStatus,
+          detalleCStatus: rd.detalleCStatus,
+          detalleDStatus: rd.detalleDStatus,
+          ...(rd.espesoresEvaluados ? { espesoresEvaluados: rd.espesoresEvaluados } : {}),
+          ...(rd.rangoAplicado ? { rangoAplicado: rd.rangoAplicado } : {}),
+          ...(rd.espesorAla ? { espesorAla: rd.espesorAla } : {}),
+          ...(rd.espesorPlaca ? { espesorPlaca: rd.espesorPlaca } : {}),
+          ...(rd.sumatoriaLongitudSoldadura
+            ? {
+                sumatoriaLongitudSoldadura: rd.sumatoriaLongitudSoldadura,
+                detalleALongSold: '',
+                detalleBLongSold: '',
+                detalleCLongSold: '',
+                detalleDLongSold: '',
+              }
+            : {}),
+        };
+        return {
+          imageDataUrl: extractedCroquis,
+          metadataPatch,
+          suggestedDescripcion: parsed.descripcionPieza || undefined,
+        };
+      }
+    } catch {
+      // Fallback to raw PDF croquis extraction
+    }
+  }
+
+  const imageDataUrl = await readCroquisFileAsDataUrl(file);
+  return {
+    imageDataUrl,
+    metadataPatch: {
+      croquisCustomImage: imageDataUrl,
+      croquisPiezaTipo: 'custom',
+      croquisTransform: { x: 0, y: 0, scale: 1 },
+    },
   };
 };
 
@@ -3034,6 +3374,22 @@ export const applyImportedPdfsToObras = (
           item.reportData.detalleCEspesor || existing.reportData?.detalleCEspesor || '',
         detalleDEspesor:
           item.reportData.detalleDEspesor || existing.reportData?.detalleDEspesor || '',
+        detalleAStatus:
+          !existing.reportData?.detalleAStatus || existing.reportData.detalleAStatus === 'VACIO'
+            ? item.reportData.detalleAStatus
+            : existing.reportData.detalleAStatus,
+        detalleBStatus:
+          !existing.reportData?.detalleBStatus || existing.reportData.detalleBStatus === 'VACIO'
+            ? item.reportData.detalleBStatus
+            : existing.reportData.detalleBStatus,
+        detalleCStatus:
+          !existing.reportData?.detalleCStatus || existing.reportData.detalleCStatus === 'VACIO'
+            ? item.reportData.detalleCStatus
+            : existing.reportData.detalleCStatus,
+        detalleDStatus:
+          !existing.reportData?.detalleDStatus || existing.reportData.detalleDStatus === 'VACIO'
+            ? item.reportData.detalleDStatus
+            : existing.reportData.detalleDStatus,
       };
 
       const nextPiezas = sortPiezasForCaratula(

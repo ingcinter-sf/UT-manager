@@ -17,7 +17,8 @@ import {
   Moon,
 } from 'lucide-react';
 import { ReportData } from '../types';
-import { readCroquisFileAsDataUrl } from '../utils';
+import { readCroquisFileWithMetadata } from '../utils';
+import { blankReport } from '../initialData';
 import cinterLogoImg from '../assets/cinter-logo.png';
 
 export type MainAppMode = 'obras' | 'cards' | 'preview' | 'split';
@@ -32,7 +33,11 @@ interface ToolbarProps {
   onExportJson: () => void;
   onImportJson: (data: ReportData) => void;
   onOpenPdfComparison: () => void;
-  onUploadCroquis: (dataUrl: string) => void;
+  onUploadCroquis: (
+    dataUrl: string,
+    metadataPatch?: Partial<ReportData>,
+    suggestedDescripcion?: string
+  ) => void;
   onDownloadOfflineHtml?: () => void;
   isDownloadingOfflineHtml?: boolean;
   isDarkMode: boolean;
@@ -109,9 +114,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     if (!file) return;
     setIsUploadingCroquis(true);
     try {
-      const dataUrl = await readCroquisFileAsDataUrl(file);
-      if (dataUrl) {
-        onUploadCroquis(dataUrl);
+      const { imageDataUrl, metadataPatch, suggestedDescripcion } =
+        await readCroquisFileWithMetadata(file, blankReport);
+      if (imageDataUrl) {
+        onUploadCroquis(imageDataUrl, metadataPatch, suggestedDescripcion);
       }
     } catch (err) {
       console.error('Error cargando croquis PDF/imagen', err);

@@ -954,13 +954,28 @@ export default function App() {
     showToast('Firma y datos del inspector actualizados');
   };
 
-  const handleUploadCroquis = (dataUrl: string) => {
+  const handleUploadCroquis = (
+    dataUrl: string,
+    metadataPatch?: Partial<ReportData>,
+    suggestedDescripcion?: string
+  ) => {
+    const shouldApplyDesc =
+      Boolean(suggestedDescripcion) &&
+      (!report.descripcionPieza?.trim() ||
+        report.descripcionPieza === 'Columna Laminada' ||
+        report.descripcionPieza.startsWith('Alcance Carátula'));
     updateReport({
+      ...(metadataPatch || {}),
       croquisCustomImage: dataUrl,
       croquisPiezaTipo: 'custom',
       croquisTransform: { x: 0, y: 0, scale: 1 },
+      ...(shouldApplyDesc ? { descripcionPieza: suggestedDescripcion } : {}),
     });
-    showToast('Croquis cargado correctamente en la Página 2');
+    showToast(
+      metadataPatch?.sumatoriaLongitudSoldadura
+        ? `Croquis y datos cargados (Sumatoria: ${metadataPatch.sumatoriaLongitudSoldadura} mm)`
+        : 'Croquis cargado correctamente en la Página 2'
+    );
   };
 
   const activePiezaCtx = activePiezaId

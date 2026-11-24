@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { DetailStatus, ReportData } from '../types';
 import { CircularOkStamp, CircularRepararStamp, CircularRepOkStamp } from './InspectorStamp';
-import { buildDetailZonePatch, getActiveDetailLetters, getDetailZoneData, readCroquisFileAsDataUrl } from '../utils';
+import { buildDetailZonePatch, getActiveDetailLetters, getDetailZoneData, readCroquisFileWithMetadata } from '../utils';
+import { blankReport } from '../initialData';
 import { Upload, RotateCcw, Trash2, Move, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 
 interface CroquisCanvasProps {
@@ -193,12 +194,20 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const dataUrl = await readCroquisFileAsDataUrl(file);
-      if (dataUrl) {
+      const { imageDataUrl, metadataPatch, suggestedDescripcion } =
+        await readCroquisFileWithMetadata(file, blankReport);
+      if (imageDataUrl) {
+        const shouldApplyDesc =
+          Boolean(suggestedDescripcion) &&
+          (!data.descripcionPieza?.trim() ||
+            data.descripcionPieza === 'Columna Laminada' ||
+            data.descripcionPieza.startsWith('Alcance Carátula'));
         onChange({
-          croquisCustomImage: dataUrl,
+          ...metadataPatch,
+          croquisCustomImage: imageDataUrl,
           croquisPiezaTipo: 'custom',
           croquisTransform: { x: 0, y: 0, scale: 1 },
+          ...(shouldApplyDesc ? { descripcionPieza: suggestedDescripcion } : {}),
         });
       }
     } catch (err) {
