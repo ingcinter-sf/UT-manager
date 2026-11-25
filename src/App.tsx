@@ -37,12 +37,17 @@ import {
   syncSectorsFromTablaRegistro,
 } from './utils';
 import {
-  loadObrasFromIDB,
-  loadReportFromIDB,
-  OBRAS_STORAGE_KEY,
+  compareStorageMeta,
+  loadObrasFromIDBWithMeta,
+  loadObrasFromLocalStorage,
+  loadRawLocalCompactObras,
+  loadReportFromIDBWithMeta,
+  loadReportFromLocalStorage,
   persistObras,
+  persistObrasToLocalStorageSync,
   persistReport,
-  REPORT_STORAGE_KEY,
+  persistReportToLocalStorageSync,
+  stripCompactTokensFromObras,
 } from './storage';
 import {
   FileText,
@@ -198,14 +203,24 @@ const readOfflineSeed = (): { obras?: ObraItem[]; activeReport?: ReportData } | 
 };
 
 export default function App() {
+  const initialLocalReportRef = React.useRef<ReturnType<typeof loadReportFromLocalStorage> | null>(
+    null
+  );
+  if (initialLocalReportRef.current === null) {
+    initialLocalReportRef.current = loadReportFromLocalStorage();
+  }
+
+  const initialLocalObrasRef = React.useRef<ReturnType<typeof loadObrasFromLocalStorage> | null>(
+    null
+  );
+  if (initialLocalObrasRef.current === null) {
+    initialLocalObrasRef.current = loadObrasFromLocalStorage();
+  }
+
   const [report, setReport] = useState<ReportData>(() => {
-    try {
-      const saved = localStorage.getItem(REPORT_STORAGE_KEY);
-      if (saved) {
-        return normalizeLoadedReport(JSON.parse(saved));
-      }
-    } catch (e) {
-      console.warn('Could not load report from localStorage', e);
+    const lsReport = initialLocalReportRef.current?.report;
+    if (lsReport) {
+      return normalizeLoadedReport(lsReport);
     }
     const seed = readOfflineSeed();
     if (seed?.activeReport) {
@@ -215,16 +230,9 @@ export default function App() {
   });
 
   const [obras, setObras] = useState<ObraItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(OBRAS_STORAGE_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return mergeWithSeededObras(parsed);
-        }
-      }
-    } catch (e) {
-      console.warn('Could not load obras from localStorage', e);
+    const lsObras = initialLocalObrasRef.current?.obras;
+    if (Array.isArray(lsObras)) {
+      return mergeWithSeededObras(lsObras);
     }
     const seed = readOfflineSeed();
     if (seed && Array.isArray(seed.obras)) {
@@ -258,6 +266,8 @@ export default function App() {
   } | null>(null);
   const batchPrintContainerRef = React.useRef<HTMLDivElement>(null);
   const lastLoadedReportRef = React.useRef<ReportData | null>(null);
+  const lastPersistedObrasRef = React.useRef<ObraItem[] | null>(null);
+  const lastPersistedReportRef = React.useRef<ReportData | null>(null);
   const hydratedObrasRef = React.useRef(false);
   const hydratedReportRef = React.useRef(false);
   const hasUserEditedObrasRef = React.useRef(false);
@@ -266,6 +276,18 @@ export default function App() {
   obrasRef.current = obras;
   const reportRef = React.useRef(report);
   reportRef.current = report;
+
+  const saveObrasRedundant = (nextObras: ObraItem[]) => {
+    if (lastPersistedObrasRef.current === nextObras) return;
+    lastPersistedObrasRef.current = nextObras;
+    void persistObras(nextObras);
+  };
+
+  const saveReportRedundant = (nextReport: ReportData) => {
+    if (lastPersistedReportRef.current === nextReport) return;
+    lastPersistedReportRef.current = nextReport;
+    void persistReport(nextReport);
+  };
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -291,39 +313,85 @@ export default function App() {
     setAppMode('obras');
   };
 
-  // Hydrate persisted obras & report from IndexedDB (supports large PDFs & croquis images beyond localStorage 5MB quota)
+  // Hydrate persisted obras & report reconciling localStorage vs IndexedDB by latest revision
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [idbObras, idbReport] = await Promise.all([
-        loadObrasFromIDB(),
-        loadReportFromIDB(),
+      const [idbObrasRes, idbReportRes] = await Promise.all([
+        loadObrasFromIDBWithMeta(),
+        loadReportFromIDBWithMeta(),
       ]);
       if (cancelled) return;
 
-      hydratedObrasRef.current = true;
-      const hasValidIdbObras = Array.isArray(idbObras);
-      const resolvedObras =
-        hasValidIdbObras && !hasUserEditedObrasRef.current
-          ? mergeWithSeededObras(idbObras)
-          : obrasRef.current;
+      const lsObrasRes = initialLocalObrasRef.current;
+      const lsReportRes = initialLocalReportRef.current;
 
-      if (hasValidIdbObras && !hasUserEditedObrasRef.current) {
-        setObras(resolvedObras);
+      hydratedObrasRef.current = true;
+      let resolvedObras = obrasRef.current;
+      if (hasUserEditedObrasRef.current) {
+        saveObrasRedundant(obrasRef.current);
+      } else if (Array.isArray(idbObrasRes.obras)) {
+        const hasLsObras = Boolean(lsObrasRes && Array.isArray(lsObrasRes.obras));
+        const metaCmp = hasLsObras
+          ? compareStorageMeta(lsObrasRes?.meta, idbObrasRes.meta)
+          : -1;
+
+        if (hasLsObras && metaCmp > 0) {
+          // localStorage has a newer revision (e.g. crash before async IDB write completed)
+          if (lsObrasRes?.isCompact) {
+            const rawCompact = loadRawLocalCompactObras();
+            resolvedObras = mergeWithSeededObras(
+              rawCompact
+                ? stripCompactTokensFromObras(rawCompact, idbObrasRes.obras)
+                : lsObrasRes.obras!
+            );
+            setObras(resolvedObras);
+          } else {
+            resolvedObras = obrasRef.current;
+          }
+          saveObrasRedundant(resolvedObras);
+        } else if (
+          !hasLsObras ||
+          metaCmp < 0 ||
+          (metaCmp === 0 && Boolean(lsObrasRes?.isCompact)) ||
+          (!lsObrasRes?.meta && !idbObrasRes.meta)
+        ) {
+          resolvedObras = mergeWithSeededObras(idbObrasRes.obras);
+          setObras(resolvedObras);
+          saveObrasRedundant(resolvedObras);
+        } else {
+          lastPersistedObrasRef.current = resolvedObras;
+        }
       } else {
-        void persistObras(resolvedObras);
+        saveObrasRedundant(resolvedObras);
       }
 
       hydratedReportRef.current = true;
-      const resolvedReport =
-        idbReport && !hasUserEditedReportRef.current
-          ? normalizeLoadedReport(idbReport)
-          : reportRef.current;
+      let resolvedReport = reportRef.current;
+      if (hasUserEditedReportRef.current) {
+        saveReportRedundant(reportRef.current);
+      } else if (idbReportRes.report) {
+        const hasLsReport = Boolean(lsReportRes?.report);
+        const reportCmp = hasLsReport
+          ? compareStorageMeta(lsReportRes?.meta, idbReportRes.meta)
+          : -1;
 
-      if (idbReport && !hasUserEditedReportRef.current) {
-        setReport(resolvedReport);
+        if (hasLsReport && reportCmp > 0) {
+          resolvedReport = reportRef.current;
+          saveReportRedundant(resolvedReport);
+        } else if (
+          !hasLsReport ||
+          reportCmp < 0 ||
+          (!lsReportRes?.meta && !idbReportRes.meta)
+        ) {
+          resolvedReport = normalizeLoadedReport(idbReportRes.report);
+          setReport(resolvedReport);
+          saveReportRedundant(resolvedReport);
+        } else {
+          lastPersistedReportRef.current = resolvedReport;
+        }
       } else {
-        void persistReport(resolvedReport);
+        saveReportRedundant(resolvedReport);
       }
 
       // One-time background cleanup across all saved pieces so any previously imported croquis
@@ -405,16 +473,51 @@ export default function App() {
     };
   }, []);
 
-  // Auto-save active report & obras to IndexedDB + LocalStorage once hydrated or edited
+  // Auto-save active report & obras to LocalStorage (sync) + IndexedDB (async serialized) on every change
   useEffect(() => {
     if (!hydratedReportRef.current && !hasUserEditedReportRef.current) return;
-    void persistReport(report);
+    saveReportRedundant(report);
   }, [report]);
 
   useEffect(() => {
     if (!hydratedObrasRef.current && !hasUserEditedObrasRef.current) return;
-    void persistObras(obras);
+    saveObrasRedundant(obras);
   }, [obras]);
+
+  // Emergency synchronous flush to localStorage (+ async IDB trigger) on unexpected browser/tab closure
+  useEffect(() => {
+    const flushBeforeUnload = () => {
+      if (hydratedObrasRef.current || hasUserEditedObrasRef.current) {
+        if (lastPersistedObrasRef.current !== obrasRef.current) {
+          lastPersistedObrasRef.current = obrasRef.current;
+          persistObrasToLocalStorageSync(obrasRef.current);
+          void persistObras(obrasRef.current);
+        }
+      }
+      if (hydratedReportRef.current || hasUserEditedReportRef.current) {
+        if (lastPersistedReportRef.current !== reportRef.current) {
+          lastPersistedReportRef.current = reportRef.current;
+          persistReportToLocalStorageSync(reportRef.current);
+          void persistReport(reportRef.current);
+        }
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushBeforeUnload();
+      }
+    };
+
+    window.addEventListener('pagehide', flushBeforeUnload);
+    window.addEventListener('beforeunload', flushBeforeUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushBeforeUnload);
+      window.removeEventListener('beforeunload', flushBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   // Sync edits from active report back into the selected Pieza & Obra Control / Hojas Resumen
   useEffect(() => {
@@ -914,12 +1017,15 @@ export default function App() {
       if (parsed && Array.isArray(parsed.obras)) {
         hasUserEditedObrasRef.current = true;
         setObras(parsed.obras);
+        saveObrasRedundant(parsed.obras);
         setSelectedObraId(null);
         setSelectedCaratulaId(null);
         setActivePiezaId(null);
         if (parsed.activeReport) {
+          const normalized = ensureCorrelativeFallas(parsed.activeReport);
           hasUserEditedReportRef.current = true;
-          setReport(ensureCorrelativeFallas(parsed.activeReport));
+          setReport(normalized);
+          saveReportRedundant(normalized);
         }
         handleSetAppMode('obras');
         showToast(
@@ -932,6 +1038,7 @@ export default function App() {
       if (Array.isArray(parsed)) {
         hasUserEditedObrasRef.current = true;
         setObras(parsed);
+        saveObrasRedundant(parsed);
         setSelectedObraId(null);
         setSelectedCaratulaId(null);
         setActivePiezaId(null);
@@ -940,8 +1047,10 @@ export default function App() {
         return;
       }
       if (parsed && typeof parsed === 'object' && 'identificacionPieza' in parsed) {
+        const normalized = ensureCorrelativeFallas(parsed as ReportData);
         hasUserEditedReportRef.current = true;
-        setReport(ensureCorrelativeFallas(parsed as ReportData));
+        setReport(normalized);
+        saveReportRedundant(normalized);
         handleSetAppMode('cards');
         showToast('Se cargó un informe individual desde el archivo seleccionado');
         return;
@@ -1231,7 +1340,7 @@ export default function App() {
               onChangeObras={(updated) => {
                 hasUserEditedObrasRef.current = true;
                 setObras(updated);
-                void persistObras(updated);
+                saveObrasRedundant(updated);
                 if (
                   activePiezaId &&
                   !updated.some((o) =>
