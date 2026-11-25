@@ -863,6 +863,9 @@ export const isReportEvaluado = (r?: ReportData): boolean => {
 export const isPiezaEvaluada = (pieza: PiezaItem): boolean =>
   isReportEvaluado(pieza.reportData);
 
+export const isPiezaLocked = (pieza?: PiezaItem | null): boolean =>
+  pieza?.reportData?.resultadoEnsayo === 'APROBADO';
+
 export const sortPiezasForCaratula = (piezas: PiezaItem[]): PiezaItem[] => {
   return piezas
     .map((p, idx) => ({ p, idx }))
@@ -4084,6 +4087,7 @@ export interface BatchPdfImportOutcome {
   updatedObras: ObraItem[];
   addedCount: number;
   updatedCount: number;
+  skippedLockedCount: number;
   createdObras: string[];
   createdCaratulas: string[];
   targetObraId: string | null;
@@ -4101,6 +4105,7 @@ export const applyImportedPdfsToObras = (
   let nextObras = [...currentObras];
   let addedCount = 0;
   let updatedCount = 0;
+  let skippedLockedCount = 0;
   const createdObras: string[] = [];
   const createdCaratulas: string[] = [];
   const touchedObraIds = new Set<string>();
@@ -4185,6 +4190,10 @@ export const applyImportedPdfsToObras = (
 
     if (existingPiezaIdx !== -1) {
       const existing = targetCar.piezas[existingPiezaIdx];
+      if (isPiezaLocked(existing)) {
+        skippedLockedCount++;
+        continue;
+      }
       const assignedUt =
         item.ensayoNumero ||
         existing.ensayoNumero ||
@@ -4321,6 +4330,7 @@ export const applyImportedPdfsToObras = (
     updatedObras: nextObras,
     addedCount,
     updatedCount,
+    skippedLockedCount,
     createdObras,
     createdCaratulas,
     targetObraId: touchedObraIds.size === 1 ? Array.from(touchedObraIds)[0] : null,
@@ -4496,6 +4506,7 @@ export interface BatchCroquisImageImportOutcome {
   updatedObras: ObraItem[];
   addedCount: number;
   updatedCount: number;
+  skippedLockedCount: number;
   createdObras: string[];
   createdCaratulas: string[];
   targetObraId: string | null;
@@ -4518,6 +4529,7 @@ export const applyImportedCroquisImagesToObras = (
   let nextObras = [...currentObras];
   let addedCount = 0;
   let updatedCount = 0;
+  let skippedLockedCount = 0;
   const createdObras: string[] = [];
   const createdCaratulas: string[] = [];
   const touchedObraIds = new Set<string>();
@@ -4614,6 +4626,10 @@ export const applyImportedCroquisImagesToObras = (
 
       if (existingIdx !== -1) {
         const existing = workingPiezas[existingIdx];
+        if (isPiezaLocked(existing)) {
+          skippedLockedCount++;
+          continue;
+        }
         const baseReport = buildReportForPieza(targetObra, targetCar, existing, baseBlankReport);
         const patchExtra = metadataPatch?.detallesExtra;
         const mergedExtra =
@@ -4724,6 +4740,7 @@ export const applyImportedCroquisImagesToObras = (
     updatedObras: nextObras,
     addedCount,
     updatedCount,
+    skippedLockedCount,
     createdObras,
     createdCaratulas,
     targetObraId: touchedObraIds.size === 1 ? Array.from(touchedObraIds)[0] : null,

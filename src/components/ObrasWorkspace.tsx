@@ -20,6 +20,7 @@ import {
   getNextUtForCaratula,
   inferFolderContextFromPath,
   isPiezaEvaluada,
+  isPiezaLocked,
   mergeParsedObraStructure,
   parseCaratulaBaseImageFilename,
   parseCinterPdfPlanilla,
@@ -56,6 +57,7 @@ import {
   FolderUp,
   ImagePlus,
   Layers,
+  Lock,
   Plus,
   Printer,
   RefreshCw,
@@ -377,6 +379,9 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       const parts: string[] = [];
       if (outcome.addedCount > 0) parts.push(`${outcome.addedCount} pieza(s) agregada(s)`);
       if (outcome.updatedCount > 0) parts.push(`${outcome.updatedCount} actualizada(s)`);
+      if (outcome.skippedLockedCount > 0) {
+        parts.push(`${outcome.skippedLockedCount} aprobada(s) protegida(s)`);
+      }
       if (outcome.createdObras.length > 0) {
         parts.push(`Obra creada: ${outcome.createdObras.join(', ')}`);
       }
@@ -627,6 +632,9 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       if (outcome.addedCount > 0) parts.push(`${outcome.addedCount} pieza(s) agregada(s)`);
       if (outcome.updatedCount > 0)
         parts.push(`${outcome.updatedCount} croquis actualizado(s)`);
+      if (outcome.skippedLockedCount > 0) {
+        parts.push(`${outcome.skippedLockedCount} aprobada(s) protegida(s)`);
+      }
       if (outcome.createdObras.length > 0) {
         parts.push(`Obra creada: ${outcome.createdObras.join(', ')}`);
       }
@@ -677,6 +685,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
       let addedPiezasCount = 0;
       let updatedPiezasCount = 0;
+      let skippedLockedCount = 0;
       let baseCaratulaCroquisCount = 0;
       let logosAssignedCount = 0;
 
@@ -895,6 +904,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         workingObras = pdfOutcome.updatedObras;
         addedPiezasCount += pdfOutcome.addedCount;
         updatedPiezasCount += pdfOutcome.updatedCount;
+        skippedLockedCount += pdfOutcome.skippedLockedCount;
         createdObras.push(...pdfOutcome.createdObras);
         createdCaratulas.push(...pdfOutcome.createdCaratulas);
         if (pdfOutcome.targetObraId) touchedObraIds.add(pdfOutcome.targetObraId);
@@ -918,6 +928,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         workingObras = croquisOutcome.updatedObras;
         addedPiezasCount += croquisOutcome.addedCount;
         updatedPiezasCount += croquisOutcome.updatedCount;
+        skippedLockedCount += croquisOutcome.skippedLockedCount;
         createdObras.push(...croquisOutcome.createdObras);
         createdCaratulas.push(...croquisOutcome.createdCaratulas);
         if (croquisOutcome.targetObraId) touchedObraIds.add(croquisOutcome.targetObraId);
@@ -1086,6 +1097,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       if (
         addedPiezasCount === 0 &&
         updatedPiezasCount === 0 &&
+        skippedLockedCount === 0 &&
         baseCaratulaCroquisCount === 0 &&
         logosAssignedCount === 0 &&
         uniqueCreatedObras.length === 0 &&
@@ -1126,6 +1138,9 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       }
       if (updatedPiezasCount > 0) {
         summaryParts.push(`${updatedPiezasCount} croquis actualizado(s)`);
+      }
+      if (skippedLockedCount > 0) {
+        summaryParts.push(`${skippedLockedCount} aprobada(s) protegida(s)`);
       }
       if (baseCaratulaCroquisCount > 0) {
         summaryParts.push(`${baseCaratulaCroquisCount} plano(s) de carátula`);
@@ -1263,6 +1278,12 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   const handleDeletePieza = (piezaId: string) => {
     if (!selectedObra || !selectedCaratula) return;
     const deleted = selectedCaratula.piezas.find((p) => p.id === piezaId);
+    if (isPiezaLocked(deleted)) {
+      onNotify(
+        'Esta pieza tiene aprobación definitiva (APROBADO) y está bloqueada. Desbloqueala desde su planilla si necesitás modificarla.'
+      );
+      return;
+    }
     const remaining = selectedCaratula.piezas.filter((p) => p.id !== piezaId);
     const maxEvalRemainingUt = remaining
       .filter(isPiezaEvaluada)
@@ -1292,12 +1313,26 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
   const handleClearAllPiezas = () => {
     if (!selectedObra || !selectedCaratula) return;
+    const lockedPiezas = selectedCaratula.piezas.filter(isPiezaLocked);
+    if (lockedPiezas.length === selectedCaratula.piezas.length && lockedPiezas.length > 0) {
+      setConfirmClearPiezas(false);
+      onNotify(
+        'Todas las piezas están aprobadas (bloqueadas) y permanecen protegidas.'
+      );
+      return;
+    }
+    const nextUltimo =
+      lockedPiezas.length > 0 ? computeMaxUtWithList(selectedCaratula, lockedPiezas) : 0;
     handleUpdateCaratulaAndReconcileHojas(selectedObra.id, selectedCaratula.id, {
-      piezas: [],
-      ultimoEnsayoRegistrado: 0,
+      piezas: lockedPiezas,
+      ultimoEnsayoRegistrado: nextUltimo,
     });
     setConfirmClearPiezas(false);
-    onNotify('Lista de piezas vaciada. La numeración UT iniciará en 1.');
+    onNotify(
+      lockedPiezas.length > 0
+        ? `Piezas no aprobadas eliminadas. ${lockedPiezas.length} pieza(s) aprobada(s) permanecen protegidas.`
+        : 'Lista de piezas vaciada. La numeración UT iniciará en 1.'
+    );
   };
 
   const handleRenumberPiezasFrom = (startAt = 1) => {
@@ -1329,6 +1364,8 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
   const handleUpdatePiezaUt = (piezaId: string, rawUt: string) => {
     if (!selectedObra || !selectedCaratula) return;
+    const target = selectedCaratula.piezas.find((p) => p.id === piezaId);
+    if (isPiezaLocked(target)) return;
     const nextPiezas = selectedCaratula.piezas.map((p) => {
       if (p.id !== piezaId) return p;
       return {
@@ -1346,6 +1383,8 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
   const handleCommitPiezaUt = (piezaId: string) => {
     if (!selectedObra || !selectedCaratula) return;
+    const target = selectedCaratula.piezas.find((p) => p.id === piezaId);
+    if (isPiezaLocked(target)) return;
     updateObra(selectedObra.id, (o) => {
       const currentCar = o.caratulas.find((c) => c.id === selectedCaratula.id);
       if (!currentCar) return o;
@@ -2044,6 +2083,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                       pieza.reportData?.fechaReparacion || pieza.fechaReparacion || '';
                     const isCurrent = activePiezaId === pieza.id;
                     const evaluated = isPiezaEvaluada(pieza);
+                    const locked = isPiezaLocked(pieza);
 
                     return (
                       <tr
@@ -2059,6 +2099,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                           <input
                             type="text"
                             value={pieza.ensayoNumero}
+                            disabled={locked}
                             onChange={(e) => handleUpdatePiezaUt(pieza.id, e.target.value)}
                             onBlur={() => handleCommitPiezaUt(pieza.id)}
                             onKeyDown={(e) => {
@@ -2069,12 +2110,16 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                             placeholder="Pend."
                             aria-label={`UT Nº para ${pieza.identificacion}`}
                             title={
-                              evaluated
+                              locked
+                                ? `Bloqueada (APROBADO definitivo · UT Nº ${pieza.ensayoNumero || '-'})`
+                                : evaluated
                                 ? `Informe UT Nº ${pieza.ensayoNumero || '-'}`
                                 : 'Al realizar el control se asignará el UT Nº correlativo y se ordenará en la lista'
                             }
                             className={`w-16 text-center font-mono font-bold rounded px-1.5 py-1 focus:outline-none tabular-nums border ${
-                              evaluated
+                              locked
+                                ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900 cursor-not-allowed'
+                                : evaluated
                                 ? 'bg-blue-50/80 border-blue-200 text-blue-800 focus:border-blue-500 focus:bg-white'
                                 : 'bg-transparent border-transparent text-slate-400 placeholder:text-slate-400 placeholder:font-sans placeholder:font-normal hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:text-slate-800'
                             }`}
@@ -2100,7 +2145,16 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                         </td>
                         <td className="py-3 px-4 font-semibold">
                           {dictamen === 'APROBADO' ? (
-                            <span className="text-emerald-700">APROBADO</span>
+                            <div className="inline-flex items-center gap-1.5 flex-wrap">
+                              <span className="text-emerald-700">APROBADO</span>
+                              <span
+                                title="Planilla bloqueada por aprobación definitiva (desbloqueable dentro de la planilla)"
+                                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5"
+                              >
+                                <Lock className="w-2.5 h-2.5" />
+                                <span>Bloqueada</span>
+                              </span>
+                            </div>
                           ) : dictamen === 'RECHAZADO' ? (
                             <span className="text-red-700">RECHAZADO</span>
                           ) : dictamen === 'CONDICIONAL' ? (
@@ -2139,16 +2193,43 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                               onClick={() =>
                                 onOpenPieza(selectedObra, selectedCaratula, pieza, 'cards')
                               }
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold whitespace-nowrap"
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white font-semibold whitespace-nowrap ${
+                                locked
+                                  ? 'bg-slate-700 hover:bg-slate-800 dark:bg-slate-600 dark:hover:bg-slate-500'
+                                  : 'bg-blue-600 hover:bg-blue-700'
+                              }`}
+                              title={
+                                locked
+                                  ? 'Abrir planilla en modo solo lectura (desbloqueable dentro)'
+                                  : 'Editar planilla de ensayo'
+                              }
                             >
-                              <span>Editar Planilla</span>
-                              <ArrowRight className="w-3.5 h-3.5" />
+                              {locked ? (
+                                <>
+                                  <Lock className="w-3.5 h-3.5" />
+                                  <span>Ver Planilla</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span>Editar Planilla</span>
+                                  <ArrowRight className="w-3.5 h-3.5" />
+                                </>
+                              )}
                             </button>
                             <button
                               type="button"
+                              disabled={locked}
                               onClick={() => handleDeletePieza(pieza.id)}
-                              title="Eliminar pieza"
-                              className="p-1.5 text-slate-400 hover:text-red-600 rounded hover:bg-red-50"
+                              title={
+                                locked
+                                  ? 'Protegida por aprobado definitivo (APROBADO)'
+                                  : 'Eliminar pieza'
+                              }
+                              className={`p-1.5 rounded ${
+                                locked
+                                  ? 'text-slate-300 cursor-not-allowed'
+                                  : 'text-slate-400 hover:text-red-600 hover:bg-red-50'
+                              }`}
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -2200,7 +2281,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 ? (piezaId, fechaRep) => {
                     handleUpdateCaratula(selectedObra.id, matchingCar.id, {
                       piezas: matchingCar.piezas.map((p) =>
-                        p.id !== piezaId
+                        p.id !== piezaId || isPiezaLocked(p)
                           ? p
                           : {
                               ...p,

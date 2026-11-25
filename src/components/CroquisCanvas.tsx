@@ -10,6 +10,7 @@ interface CroquisCanvasProps {
   data: ReportData;
   onChange: (updated: Partial<ReportData>) => void;
   isPrintMode?: boolean;
+  isLocked?: boolean;
 }
 
 interface DetailBoxProps {
@@ -19,6 +20,7 @@ interface DetailBoxProps {
   onEspesorChange: (val: string) => void;
   onStatusChange: (status: DetailStatus) => void;
   isPrintMode?: boolean;
+  isLocked?: boolean;
 }
 
 const DetailBox: React.FC<DetailBoxProps> = ({
@@ -28,8 +30,13 @@ const DetailBox: React.FC<DetailBoxProps> = ({
   onEspesorChange,
   onStatusChange,
   isPrintMode = false,
+  isLocked = false,
 }) => {
-  const toggleNA = () => onStatusChange(status === 'NA' ? 'VACIO' : 'NA');
+  const isReadOnly = isPrintMode || isLocked;
+  const toggleNA = () => {
+    if (isReadOnly) return;
+    onStatusChange(status === 'NA' ? 'VACIO' : 'NA');
+  };
 
   return (
     <div className="flex flex-col items-center">
@@ -38,16 +45,17 @@ const DetailBox: React.FC<DetailBoxProps> = ({
         <input
           type="text"
           value={espesor}
+          disabled={isReadOnly}
           onChange={(e) => onEspesorChange(e.target.value)}
-          className="w-9 text-center font-normal text-[10.5px] focus:bg-yellow-50 focus:outline-none"
+          className="w-9 text-center font-normal text-[10.5px] focus:bg-yellow-50 focus:outline-none disabled:bg-transparent"
         />
         <span>mm)</span>
       </div>
 
       <div
-        onClick={!isPrintMode ? toggleNA : undefined}
+        onClick={!isReadOnly ? toggleNA : undefined}
         className={`w-[78px] h-[34px] border border-black flex items-center justify-center bg-white select-none relative transition-all ${
-          !isPrintMode ? 'cursor-pointer hover:bg-slate-50' : ''
+          !isReadOnly ? 'cursor-pointer hover:bg-slate-50' : ''
         } ${
           status === 'REPARAR'
             ? 'border-amber-600 bg-amber-50/20'
@@ -55,7 +63,7 @@ const DetailBox: React.FC<DetailBoxProps> = ({
             ? 'border-emerald-700 bg-emerald-50/20'
             : ''
         }`}
-        title={`Clic para marcar o quitar N/A en detalle ${label}`}
+        title={isReadOnly ? undefined : `Clic para marcar o quitar N/A en detalle ${label}`}
       >
         {status === 'OK' && <CircularOkStamp size="sm" />}
         {status === 'REPARAR' && <CircularRepararStamp size="sm" />}
@@ -66,7 +74,7 @@ const DetailBox: React.FC<DetailBoxProps> = ({
       </div>
 
       {/* Only N/A toggle button (no-print) */}
-      {!isPrintMode && (
+      {!isReadOnly && (
         <div className="no-print flex items-center justify-center mt-1">
           <button
             type="button"
@@ -89,7 +97,9 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
   data,
   onChange,
   isPrintMode = false,
+  isLocked = false,
 }) => {
+  const isReadOnly = isPrintMode || isLocked;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const [selectedTool, setSelectedTool] = useState<string>('none');
@@ -99,6 +109,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
   const transform = data.croquisTransform || { x: 0, y: 0, scale: 1 };
 
   const updateTransform = (partial: Partial<{ x: number; y: number; scale: number }>) => {
+    if (isReadOnly) return;
     const nextScale =
       partial.scale !== undefined
         ? Math.min(4, Math.max(0.3, Number(partial.scale.toFixed(2))))
@@ -119,7 +130,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
   };
 
   const handleMovePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isPrintMode || selectedTool !== 'none') return;
+    if (isReadOnly || selectedTool !== 'none') return;
     // Only primary mouse button or touch
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
@@ -159,7 +170,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
     dirX: 1 | -1 = 1,
     dirY: 1 | -1 = 1
   ) => {
-    if (isPrintMode) return;
+    if (isReadOnly) return;
     e.stopPropagation();
     e.preventDefault();
 
@@ -192,6 +203,10 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
   };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isReadOnly) {
+      e.target.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     try {
@@ -219,7 +234,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
   };
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (selectedTool === 'none') return;
+    if (isReadOnly || selectedTool === 'none') return;
     const rect = e.currentTarget.getBoundingClientRect();
     const cssScale = getCssScale();
     const x = Math.round((e.clientX - rect.left) / cssScale);
@@ -246,6 +261,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
 
   const removeAnnotation = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (isReadOnly) return;
     onChange({
       croquisAnnotations: data.croquisAnnotations.filter((a) => a.id !== id),
     });
@@ -253,8 +269,8 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
 
   return (
     <div className="flex flex-col w-full flex-1 justify-between">
-      {/* Interactive Controls (Hidden during print) */}
-      {!isPrintMode && (
+      {/* Interactive Controls (Hidden during print or when locked) */}
+      {!isReadOnly && (
         <div className="no-print bg-slate-50 border border-slate-300 rounded-md p-1.5 text-[11px] flex flex-col gap-1.5 mb-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -400,9 +416,9 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
             ? 'h-[485px] print:h-[480px]'
             : 'h-[545px] print:h-[540px]'
         } bg-white select-none overflow-hidden flex items-center justify-center group ${
-          selectedTool !== 'none'
+          !isReadOnly && selectedTool !== 'none'
             ? 'cursor-crosshair ring-2 ring-blue-400'
-            : !isPrintMode
+            : !isReadOnly
             ? isDragging
               ? 'cursor-grabbing ring-1 ring-blue-300'
               : 'cursor-grab hover:ring-1 hover:ring-slate-300'
@@ -431,7 +447,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
               draggable={false}
               className="w-[94%] max-h-full h-auto object-contain pointer-events-none select-none"
             />
-          ) : !isPrintMode ? (
+          ) : !isReadOnly ? (
             <button
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
@@ -453,7 +469,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
         </div>
 
         {/* Corner Resize Handles (when not zoomed beyond container) & Bottom-Right Resize Grip */}
-        {!isPrintMode && selectedTool === 'none' && (
+        {!isReadOnly && selectedTool === 'none' && (
           <>
             <div
               onPointerDown={(e) => handleResizePointerDown(e, 1, 1)}
@@ -479,7 +495,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
             >
               {ann.label}
             </div>
-            {!isPrintMode && (
+            {!isReadOnly && (
               <button
                 type="button"
                 onClick={(e) => removeAnnotation(ann.id, e)}
@@ -513,6 +529,7 @@ export const CroquisCanvas: React.FC<CroquisCanvasProps> = ({
                 onChange(buildDetailZonePatch(data, letter, { status: st }))
               }
               isPrintMode={isPrintMode}
+              isLocked={isLocked}
             />
           );
         })}

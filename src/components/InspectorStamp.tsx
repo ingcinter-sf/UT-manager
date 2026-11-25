@@ -20,8 +20,10 @@ export const InspectorStamp: React.FC<InspectorStampProps> = ({
   return (
     <div
       onClick={onEditSignature}
-      className="relative flex flex-col items-center justify-end h-24 cursor-pointer select-none group"
-      title="Haga clic para editar firma o sello del inspector"
+      className={`relative flex flex-col items-center justify-end h-24 select-none group ${
+        onEditSignature ? 'cursor-pointer' : ''
+      }`}
+      title={onEditSignature ? 'Haga clic para editar firma o sello del inspector' : undefined}
     >
       {/* Signature Graphic */}
       {showSignature && (
@@ -60,9 +62,11 @@ export const InspectorStamp: React.FC<InspectorStampProps> = ({
         </div>
       </div>
 
-      <span className="no-print absolute top-0 right-0 text-[9px] text-blue-600 bg-blue-50 px-1 rounded opacity-0 group-hover:opacity-100 transition-opacity">
-        Editar firma
-      </span>
+      {onEditSignature && (
+        <span className="no-print absolute top-0 right-0 text-[9px] text-blue-600 bg-blue-50 px-1 rounded opacity-0 group-hover:opacity-100 transition-opacity">
+          Editar firma
+        </span>
+      )}
     </div>
   );
 };

@@ -45,6 +45,7 @@ interface CardsEditorProps {
   onOpenSignature: () => void;
   onGoToPreview: () => void;
   onPrint: () => void;
+  isLocked?: boolean;
 }
 
 interface DetailCardControlProps {
@@ -156,11 +157,13 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   onOpenSignature,
   onGoToPreview,
   onPrint,
+  isLocked = false,
 }) => {
   const handleGainChange = (
     field: 'gananciaReferencia' | 'correccionTransferencia' | 'gananciaBarrido',
     value: string
   ) => {
+    if (isLocked) return;
     const updatedValues = {
       gananciaReferencia: field === 'gananciaReferencia' ? value : data.gananciaReferencia,
       correccionTransferencia:
@@ -179,6 +182,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const handleDetailStatusChange = (letter: string, status: DetailStatus) => {
+    if (isLocked) return;
     const updates: Partial<ReportData> = buildDetailZonePatch(data, letter, { status });
     if (status === 'REPARAR') {
       if (data.resultadoEnsayo === 'APROBADO' || data.resultadoEnsayo === '') {
@@ -196,6 +200,10 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   const croquisFileInputRef = useRef<HTMLInputElement>(null);
 
   const handlePieceCroquisUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isLocked) {
+      e.target.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     try {
@@ -262,6 +270,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   );
 
   const handleSetZoneCount = (count: number) => {
+    if (isLocked) return;
     const nextLetters = EXTENDED_DETAIL_LETTERS.slice(0, count);
     onChange({
       numeroDetalles: nextLetters.length,
@@ -270,7 +279,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const handleRemoveZone = (letter: DetailLetter) => {
-    if (lugarOptions.length <= 1) return;
+    if (isLocked || lugarOptions.length <= 1) return;
     const nextLetters = lugarOptions.filter((l) => l !== letter);
     const resetPatch = buildDetailZonePatch(data, letter, {
       espesor: '',
@@ -285,7 +294,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const handleAddZone = (letter: DetailLetter) => {
-    if (lugarOptions.includes(letter)) return;
+    if (isLocked || lugarOptions.includes(letter)) return;
     const nextLetters = EXTENDED_DETAIL_LETTERS.filter(
       (l) => lugarOptions.includes(l) || l === letter
     );
@@ -296,7 +305,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const handleAddOneZone = () => {
-    if (!nextZoneLetter) return;
+    if (isLocked || !nextZoneLetter) return;
     handleAddZone(nextZoneLetter);
   };
 
@@ -311,7 +320,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   const isOkGeneralActive = !hasAnyFlaws && allActiveNonNaAreOk && data.showOkStampTabla1;
 
   const handleOkGeneral = () => {
-    if (hasAnyFlaws) return;
+    if (isLocked || hasAnyFlaws) return;
     const updates: Partial<ReportData> = {};
     let nextExtra = data.detallesExtra ? { ...data.detallesExtra } : undefined;
     const targetStatus: DetailStatus = isOkGeneralActive ? 'VACIO' : 'OK';
@@ -348,6 +357,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const handleDetailZonaOk = (sector: string) => {
+    if (isLocked) return;
     const currentStatus = getDetailZoneData(data, sector).status;
     if (currentStatus === 'NA') return;
 
@@ -387,6 +397,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const handleDetailFallaConfirmada = (sector: string) => {
+    if (isLocked) return;
     if (getDetailZoneData(data, sector).status === 'NA') return;
 
     const existingIndices = data.tablaRegistro
@@ -423,6 +434,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const handleDetailReparacionOk = (sector: string) => {
+    if (isLocked) return;
     if (getDetailZoneData(data, sector).status === 'NA') return;
 
     const hasSectorFlaw = data.tablaRegistro.some(
@@ -445,6 +457,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
     field: keyof Pick<EnsayoRow, 'lugarEnsayo' | 'profundidad' | 'longitudAprox' | 'gradoFallas'>,
     value: string
   ) => {
+    if (isLocked) return;
     const updated = data.tablaRegistro.map((r, i) =>
       i === idx ? { ...r, [field]: value } : r
     );
@@ -461,6 +474,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   );
 
   const handleAddFalla = () => {
+    if (isLocked) return;
     const nextIdx = visibleRowCount;
     if (nextIdx >= data.tablaRegistro.length) return;
     setMinVisibleRows(nextIdx + 1);
@@ -479,6 +493,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const handleConfirmarFalla = (idx: number) => {
+    if (isLocked) return;
     const current = data.tablaRegistro[idx];
     const nextConfirmada = !current.confirmada;
     const rawUpdated = data.tablaRegistro.map((r, i) =>
@@ -503,6 +518,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const handleConfirmarReparacion = (idx: number) => {
+    if (isLocked) return;
     const current = data.tablaRegistro[idx];
     const nextReparada = !current.reparacionConfirmada;
     const rawUpdated = data.tablaRegistro.map((r, i) =>
@@ -519,6 +535,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const handleClearFallaRow = (idx: number) => {
+    if (isLocked) return;
     const rawUpdated = data.tablaRegistro.map((r, i) =>
       i === idx
         ? {
@@ -635,7 +652,8 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
           </div>
 
           {isHeaderExpanded && (
-            <div className="p-5 space-y-3.5 text-xs">
+            <fieldset disabled={isLocked} className="border-0 p-0 m-0 min-w-0">
+              <div className="p-5 space-y-3.5 text-xs">
               <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                 <div className="md:col-span-3">
                   <label className="block font-semibold text-slate-700 mb-1">Nombre de Obra</label>
@@ -726,6 +744,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                 </div>
               </div>
             </div>
+            </fieldset>
           )}
         </div>
 
@@ -750,7 +769,8 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
             </div>
           </div>
 
-          <div className="p-5 space-y-4 flex-1 text-xs">
+          <fieldset disabled={isLocked} className="border-0 p-0 m-0 min-w-0 flex-1">
+            <div className="p-5 space-y-4 flex-1 text-xs">
             {/* Instrument selector */}
             <div>
               <label className="block font-semibold text-slate-700 mb-1.5">Equipo de Ultrasonido</label>
@@ -964,6 +984,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
               </div>
             </div>
           </div>
+          </fieldset>
         </div>
 
         {/* TARJETA 3: SOLDADOR Y PROCESO DE SOLDADURA (al lado de Equipo/Ganancias) */}
@@ -983,7 +1004,8 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
             </div>
           </div>
 
-          <div className="p-5 space-y-4 flex-1 text-xs">
+          <fieldset disabled={isLocked} className="border-0 p-0 m-0 min-w-0 flex-1">
+            <div className="p-5 space-y-4 flex-1 text-xs">
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block font-semibold text-slate-700">Soldador (cuño)</label>
@@ -1089,6 +1111,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
               </button>
             </div>
           </div>
+          </fieldset>
         </div>
 
         {/* TARJETA 4: RECTANGULITOS DE DETALLES A, B, C, D Y ESPESORES DE PÁG 2 */}
@@ -1107,54 +1130,57 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-semibold text-slate-600">Zonas a ensayar:</span>
-              <div className="flex bg-white rounded-lg border border-indigo-200 p-0.5 text-[11px]">
-                {(
-                  [
-                    { count: 1 as const, label: '1 (A)' },
-                    { count: 2 as const, label: '2 (A-B)' },
-                    { count: 3 as const, label: '3 (A-C)' },
-                    { count: 4 as const, label: '4 (A-D)' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.count}
-                    type="button"
-                    onClick={() => handleSetZoneCount(opt.count)}
-                    className={`px-2 py-0.5 rounded font-bold transition-colors ${
-                      lugarOptions.length === opt.count &&
-                      lugarOptions.every((l, idx) => l === EXTENDED_DETAIL_LETTERS[idx])
-                        ? 'bg-indigo-600 text-white'
-                        : 'text-slate-600 hover:bg-indigo-50'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+            <fieldset disabled={isLocked} className="border-0 p-0 m-0 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold text-slate-600">Zonas a ensayar:</span>
+                <div className="flex bg-white rounded-lg border border-indigo-200 p-0.5 text-[11px]">
+                  {(
+                    [
+                      { count: 1 as const, label: '1 (A)' },
+                      { count: 2 as const, label: '2 (A-B)' },
+                      { count: 3 as const, label: '3 (A-C)' },
+                      { count: 4 as const, label: '4 (A-D)' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.count}
+                      type="button"
+                      onClick={() => handleSetZoneCount(opt.count)}
+                      className={`px-2 py-0.5 rounded font-bold transition-colors disabled:opacity-60 ${
+                        lugarOptions.length === opt.count &&
+                        lugarOptions.every((l, idx) => l === EXTENDED_DETAIL_LETTERS[idx])
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-600 hover:bg-indigo-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddOneZone}
+                  disabled={!nextZoneLetter}
+                  title={
+                    nextZoneLetter
+                      ? `Agregar Zona ${nextZoneLetter}`
+                      : 'Máximo de zonas alcanzado (A-L)'
+                  }
+                  className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold text-[11px] shadow-xs transition-colors"
+                >
+                  <span>+1</span>
+                </button>
+                {lugarOptions.length > 4 && (
+                  <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 border border-indigo-300 font-bold text-[10.5px]">
+                    {lugarOptions.length} zonas
+                  </span>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={handleAddOneZone}
-                disabled={!nextZoneLetter}
-                title={
-                  nextZoneLetter
-                    ? `Agregar Zona ${nextZoneLetter}`
-                    : 'Máximo de zonas alcanzado (A-L)'
-                }
-                className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold text-[11px] shadow-xs transition-colors"
-              >
-                <span>+1</span>
-              </button>
-              {lugarOptions.length > 4 && (
-                <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 border border-indigo-300 font-bold text-[10.5px]">
-                  {lugarOptions.length} zonas
-                </span>
-              )}
-            </div>
+            </fieldset>
           </div>
 
-          <div className="p-5 space-y-5 text-xs">
+          <fieldset disabled={isLocked} className="border-0 p-0 m-0 min-w-0">
+            <div className="p-5 space-y-5 text-xs">
             {/* Selector de tipo de croquis */}
             <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
               <div className="flex flex-wrap items-center gap-2">
@@ -1331,7 +1357,8 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                 />
               </div>
             </div>
-          </div>
+            </div>
+          </fieldset>
         </div>
 
         {/* TARJETA 5: TABLA DE FALLAS Y OBSERVACIONES */}
@@ -1350,14 +1377,16 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
               <button
                 type="button"
                 onClick={handleOkGeneral}
-                disabled={hasAnyFlaws}
+                disabled={isLocked || hasAnyFlaws}
                 title={
-                  hasAnyFlaws
+                  isLocked
+                    ? 'Planilla bloqueada por aprobado definitivo'
+                    : hasAnyFlaws
                     ? 'Disponible solo cuando no hay fallas registradas en la tabla'
                     : 'Sellar OK en Tabla Registro de Ensayo y en todos los detalles del croquis'
                 }
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold border transition-all ${
-                  hasAnyFlaws
+                  isLocked || hasAnyFlaws
                     ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
                     : isOkGeneralActive
                     ? 'bg-blue-700 text-white border-blue-800 shadow-sm hover:bg-blue-800'
@@ -1370,8 +1399,9 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
 
               <button
                 type="button"
+                disabled={isLocked}
                 onClick={handleAddFalla}
-                className="inline-flex items-center gap-1 bg-red-600 hover:bg-red-700 text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition-colors"
+                className="inline-flex items-center gap-1 bg-red-600 hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Registrar defectos</span>
@@ -1379,7 +1409,8 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
             </div>
           </div>
 
-          <div className="p-5 space-y-3.5 flex-1 text-xs">
+          <fieldset disabled={isLocked} className="border-0 p-0 m-0 min-w-0 flex-1">
+            <div className="p-5 space-y-3.5 flex-1 text-xs">
             {/* Control individual por cada detalle (A, B, C, D) */}
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2">
               <div className="flex items-center justify-between">
@@ -1687,7 +1718,8 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                 {data.showOkStampTabla1 ? 'Visible' : 'Oculto'}
               </button>
             </div>
-          </div>
+            </div>
+          </fieldset>
         </div>
 
         {/* TARJETA 6: DICTAMEN FINAL, FECHAS, REVISIÓN Y RESPONSABLE */}
@@ -1707,7 +1739,8 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
             </div>
           </div>
 
-          <div className="p-5 space-y-4 text-xs">
+          <fieldset disabled={isLocked} className="border-0 p-0 m-0 min-w-0">
+            <div className="p-5 space-y-4 text-xs">
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Resultado del Ensayo</label>
@@ -1845,7 +1878,8 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                 </button>
               </div>
             </div>
-          </div>
+            </div>
+          </fieldset>
         </div>
       </div>
 

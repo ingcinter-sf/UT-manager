@@ -15,6 +15,7 @@ interface ReportPageProps {
   onChange: (updated: Partial<ReportData>) => void;
   onEditSignature?: () => void;
   isPrintMode?: boolean;
+  isLocked?: boolean;
 }
 
 export const ReportPage1: React.FC<ReportPageProps> = ({
@@ -22,9 +23,11 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
   onChange,
   onEditSignature,
   isPrintMode,
+  isLocked = false,
 }) => {
   const [manualSoldador, setManualSoldador] = useState(false);
   const handleTablaRegistroChange = (index: number, field: keyof EnsayoRow, value: string) => {
+    if (isLocked) return;
     const updated = data.tablaRegistro.map((row, idx) =>
       idx === index ? { ...row, [field]: value } : row
     );
@@ -36,13 +39,18 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
   };
 
   const handleTablaReparacionChange = (index: number, field: keyof ReparacionRow, value: string) => {
+    if (isLocked) return;
     const updated = [...data.tablaReparaciones];
     updated[index] = { ...updated[index], [field]: value };
     onChange({ tablaReparaciones: updated });
   };
 
   return (
-    <div className="sheet-page bg-white text-black p-6 font-sans text-xs mx-auto shadow-lg print:shadow-none print:p-0 border border-slate-300 print:border-none relative flex flex-col justify-between">
+    <fieldset
+      disabled={Boolean(isLocked && !isPrintMode)}
+      className="border-0 p-0 m-0 min-w-0"
+    >
+      <div className="sheet-page bg-white text-black p-6 font-sans text-xs mx-auto shadow-lg print:shadow-none print:p-0 border border-slate-300 print:border-none relative flex flex-col justify-between">
       <div className="border-[1.8px] border-black flex flex-col flex-1">
         {/* ================= HEADER SECTION ================= */}
         <div className="grid grid-cols-12 border-b-[1.8px] border-black">
@@ -188,23 +196,25 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
           {/* Instrument selection checkboxes */}
           <div className="flex items-center gap-5 text-[11px] mb-1">
             <span className="font-bold underline underline-offset-2">Instrumento:</span>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className={`flex items-center gap-2 ${isLocked ? 'cursor-default' : 'cursor-pointer'}`}>
               <span>KRAUTKRAMER USM36 DAC</span>
               <span
-                onClick={() =>
-                  onChange({ instrumento: data.instrumento === 'USM36' ? '' : 'USM36' })
-                }
+                onClick={() => {
+                  if (isLocked) return;
+                  onChange({ instrumento: data.instrumento === 'USM36' ? '' : 'USM36' });
+                }}
                 className="w-5 h-3.5 border border-black flex items-center justify-center font-bold text-[10px] bg-white select-none"
               >
                 {data.instrumento === 'USM36' ? 'X' : ''}
               </span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className={`flex items-center gap-2 ${isLocked ? 'cursor-default' : 'cursor-pointer'}`}>
               <span>KRAUTKRAMER USM100</span>
               <span
-                onClick={() =>
-                  onChange({ instrumento: data.instrumento === 'USM100' ? '' : 'USM100' })
-                }
+                onClick={() => {
+                  if (isLocked) return;
+                  onChange({ instrumento: data.instrumento === 'USM100' ? '' : 'USM100' });
+                }}
                 className="w-5 h-3.5 border border-black flex items-center justify-center font-bold text-[10px] bg-white select-none"
               >
                 {data.instrumento === 'USM100' ? 'X' : ''}
@@ -423,8 +433,13 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
                   Cordones de soldadura con PC
                 </div>
                 <div
-                  onClick={() => onChange({ cordonesSoldaduraPC: !data.cordonesSoldaduraPC })}
-                  className="flex-1 p-1 flex items-center justify-center font-bold text-xs cursor-pointer select-none min-h-[22px]"
+                  onClick={() => {
+                    if (isLocked) return;
+                    onChange({ cordonesSoldaduraPC: !data.cordonesSoldaduraPC });
+                  }}
+                  className={`flex-1 p-1 flex items-center justify-center font-bold text-xs select-none min-h-[22px] ${
+                    isLocked ? 'cursor-default' : 'cursor-pointer'
+                  }`}
                 >
                   {data.cordonesSoldaduraPC ? 'X' : ''}
                 </div>
@@ -434,8 +449,13 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
                   Empalme a tope
                 </div>
                 <div
-                  onClick={() => onChange({ empalmeATope: !data.empalmeATope })}
-                  className="flex-1 p-1 flex items-center justify-center font-bold text-xs cursor-pointer select-none min-h-[22px]"
+                  onClick={() => {
+                    if (isLocked) return;
+                    onChange({ empalmeATope: !data.empalmeATope });
+                  }}
+                  className={`flex-1 p-1 flex items-center justify-center font-bold text-xs select-none min-h-[22px] ${
+                    isLocked ? 'cursor-default' : 'cursor-pointer'
+                  }`}
                 >
                   {data.empalmeATope ? 'X' : ''}
                 </div>
@@ -447,8 +467,13 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
                 Cordones de soldadura con PC
               </div>
               <div
-                onClick={() => onChange({ cordonesSoldaduraPC: !data.cordonesSoldaduraPC })}
-                className="flex-1 p-1 flex items-center justify-center font-bold text-xs cursor-pointer select-none min-h-[22px]"
+                onClick={() => {
+                  if (isLocked) return;
+                  onChange({ cordonesSoldaduraPC: !data.cordonesSoldaduraPC });
+                }}
+                className={`flex-1 p-1 flex items-center justify-center font-bold text-xs select-none min-h-[22px] ${
+                  isLocked ? 'cursor-default' : 'cursor-pointer'
+                }`}
               >
                 {data.cordonesSoldaduraPC ? 'X' : ''}
               </div>
@@ -568,9 +593,14 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
               {/* Blue Circular OK Stamp overlay across table */}
               {data.showOkStampTabla1 && (
                 <div
-                  onClick={() => onChange({ showOkStampTabla1: false })}
-                  className="absolute left-1/2 -translate-x-1/2 top-32 cursor-pointer z-20"
-                  title="Clic para ocultar sello OK"
+                  onClick={() => {
+                    if (isLocked) return;
+                    onChange({ showOkStampTabla1: false });
+                  }}
+                  className={`absolute left-1/2 -translate-x-1/2 top-32 z-20 ${
+                    isLocked ? 'cursor-default' : 'cursor-pointer'
+                  }`}
+                  title={isLocked ? undefined : 'Clic para ocultar sello OK'}
                 >
                   <CircularOkStamp size="lg" />
                 </div>
@@ -724,29 +754,31 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
                     Indicaciones no relevantes:
                   </div>
                   <div className="flex items-center gap-3 text-[10px]">
-                    <label className="flex items-center gap-1 cursor-pointer">
+                    <label className={`flex items-center gap-1 ${isLocked ? 'cursor-default' : 'cursor-pointer'}`}>
                       <span>Si</span>
                       <span
-                        onClick={() =>
+                        onClick={() => {
+                          if (isLocked) return;
                           onChange({
                             indicacionesNoRelevantes:
                               data.indicacionesNoRelevantes === 'SI' ? '' : 'SI',
-                          })
-                        }
+                          });
+                        }}
                         className="w-4 h-3.5 border border-black flex items-center justify-center font-bold text-[10px] bg-white select-none"
                       >
                         {data.indicacionesNoRelevantes === 'SI' ? 'X' : ''}
                       </span>
                     </label>
-                    <label className="flex items-center gap-1 cursor-pointer">
+                    <label className={`flex items-center gap-1 ${isLocked ? 'cursor-default' : 'cursor-pointer'}`}>
                       <span>No</span>
                       <span
-                        onClick={() =>
+                        onClick={() => {
+                          if (isLocked) return;
                           onChange({
                             indicacionesNoRelevantes:
                               data.indicacionesNoRelevantes === 'NO' ? '' : 'NO',
-                          })
-                        }
+                          });
+                        }}
                         className="w-4 h-3.5 border border-black flex items-center justify-center font-bold text-[10px] bg-white select-none"
                       >
                         {data.indicacionesNoRelevantes === 'NO' ? 'X' : ''}
@@ -853,13 +885,14 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
                   nivel={data.responsableNivel}
                   certificacion={data.responsableCertificacion}
                   signatureImage={data.responsableFirma}
-                  onEditSignature={onEditSignature}
+                  onEditSignature={isLocked ? undefined : onEditSignature}
                 />
               </div>
             )}
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </fieldset>
   );
 };

@@ -1,7 +1,7 @@
 import React from 'react';
 import { CaratulaConfig, HojaResumenItem, ObraItem, PiezaItem } from '../types';
 import { CinterLogo } from './CinterLogo';
-import { getEffectiveFechaReparacion, MAX_PIEZAS_PER_HOJA_RESUMEN } from '../utils';
+import { getEffectiveFechaReparacion, isPiezaLocked, MAX_PIEZAS_PER_HOJA_RESUMEN } from '../utils';
 import { ArrowLeft, Printer, ExternalLink } from 'lucide-react';
 
 interface HojaResumenSheetProps {
@@ -287,7 +287,7 @@ export const HojaResumenSheet: React.FC<HojaResumenSheetProps> = ({
                         {fechaEval}
                       </td>
                       <td className="text-center font-medium px-1">
-                        {pieza && onUpdatePieza ? (
+                        {pieza && onUpdatePieza && !isPiezaLocked(pieza) ? (
                           <input
                             type="text"
                             value={fechaRep}

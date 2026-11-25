@@ -57,6 +57,8 @@ import {
   Printer,
   ArrowLeft,
   ArrowRight,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 
 const ensureCorrelativeFallas = (data: ReportData): ReportData => {
@@ -259,6 +261,7 @@ export default function App() {
   const [showOriginalPdfModal, setShowOriginalPdfModal] = useState(false);
   const [isHojaResumenOpen, setIsHojaResumenOpen] = useState(false);
   const [isDownloadingOfflineHtml, setIsDownloadingOfflineHtml] = useState(false);
+  const [isApprovedEditUnlocked, setIsApprovedEditUnlocked] = useState(false);
   const [batchExportTarget, setBatchExportTarget] = useState<{
     obra: ObraItem;
     caratula: CaratulaConfig;
@@ -276,6 +279,11 @@ export default function App() {
   obrasRef.current = obras;
   const reportRef = React.useRef(report);
   reportRef.current = report;
+
+  const isReportApproved = report.resultadoEnsayo === 'APROBADO';
+  const isReportLocked = isReportApproved && !isApprovedEditUnlocked;
+  const isReportLockedRef = React.useRef(isReportLocked);
+  isReportLockedRef.current = isReportLocked;
 
   const saveObrasRedundant = (nextObras: ObraItem[]) => {
     if (lastPersistedObrasRef.current === nextObras) return;
@@ -610,6 +618,7 @@ export default function App() {
   };
 
   const updateReport = (updated: Partial<ReportData>) => {
+    if (isReportLockedRef.current) return;
     hasUserEditedReportRef.current = true;
     setReport((prev) => {
       let next = { ...prev, ...updated };
@@ -787,6 +796,7 @@ export default function App() {
     }
 
     hasUserEditedReportRef.current = true;
+    setIsApprovedEditUnlocked(built.resultadoEnsayo !== 'APROBADO');
     setSelectedObraId(obra.id);
     setSelectedCaratulaId(caratula.id);
     setActivePiezaId(pieza.id);
@@ -794,7 +804,9 @@ export default function App() {
     setReport(built);
     handleSetAppMode(targetMode);
     showToast(
-      `Planilla abierta: ${pieza.identificacion} (UT Nº ${built.ensayoNumero || '-'})`
+      built.resultadoEnsayo === 'APROBADO'
+        ? `Planilla abierta en modo protegido (APROBADO): ${pieza.identificacion} (UT Nº ${built.ensayoNumero || '-'})`
+        : `Planilla abierta: ${pieza.identificacion} (UT Nº ${built.ensayoNumero || '-'})`
     );
   };
 
@@ -1021,6 +1033,7 @@ export default function App() {
         setSelectedObraId(null);
         setSelectedCaratulaId(null);
         setActivePiezaId(null);
+        setIsApprovedEditUnlocked(false);
         if (parsed.activeReport) {
           const normalized = ensureCorrelativeFallas(parsed.activeReport);
           hasUserEditedReportRef.current = true;
@@ -1076,8 +1089,10 @@ export default function App() {
   };
 
   const handleImportJson = (importedData: ReportData) => {
+    const normalized = ensureCorrelativeFallas(importedData);
     hasUserEditedReportRef.current = true;
-    setReport(ensureCorrelativeFallas(importedData));
+    setIsApprovedEditUnlocked(normalized.resultadoEnsayo !== 'APROBADO');
+    setReport(normalized);
     handleSetAppMode('cards');
     showToast('Reporte importado correctamente');
   };
@@ -1088,6 +1103,7 @@ export default function App() {
     certificacion: string;
     signatureImage: string;
   }) => {
+    if (isReportLockedRef.current) return;
     updateReport({
       responsableNombre: sigData.nombre,
       responsableNivel: sigData.nivel,
@@ -1102,6 +1118,10 @@ export default function App() {
     metadataPatch?: Partial<ReportData>,
     suggestedDescripcion?: string
   ) => {
+    if (isReportLockedRef.current) {
+      showToast('Planilla bloqueada por aprobación definitiva. Desbloqueala para cambiar el croquis.');
+      return;
+    }
     const shouldApplyDesc =
       Boolean(suggestedDescripcion) &&
       (!report.descripcionPieza?.trim() ||
@@ -1159,6 +1179,7 @@ export default function App() {
         onUploadCroquis={handleUploadCroquis}
         onDownloadOfflineHtml={handleDownloadOfflineHtml}
         isDownloadingOfflineHtml={isDownloadingOfflineHtml}
+        isReportLocked={isReportLocked}
         isDarkMode={isDarkMode}
         onToggleDarkMode={() => setIsDarkMode((prev) => !prev)}
       />
@@ -1263,6 +1284,50 @@ export default function App() {
                     <span>Guardado automático</span>
                   </span>
                 </div>
+
+                {isReportApproved && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isReportLocked ? (
+                      <>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10.5px] font-bold">
+                          <Lock className="w-3 h-3" />
+                          <span>Planilla bloqueada (Aprobado definitivo)</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsApprovedEditUnlocked(true);
+                            showToast('Edición habilitada temporalmente para esta pieza aprobada');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold transition-colors whitespace-nowrap"
+                          title="Habilitar edición excepcional sobre una pieza con aprobado definitivo"
+                        >
+                          <Unlock className="w-3.5 h-3.5" />
+                          <span>Desbloquear edición</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-bold">
+                          <Unlock className="w-3 h-3" />
+                          <span>Edición habilitada</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsApprovedEditUnlocked(false);
+                            showToast('Planilla bloqueada nuevamente (Aprobado definitivo)');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold transition-colors whitespace-nowrap"
+                          title="Proteger esta planilla contra modificaciones accidentales"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Bloquear planilla</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Continuous Piece Navigation Row */}
@@ -1447,6 +1512,7 @@ export default function App() {
               onOpenSignature={() => setIsSignatureModalOpen(true)}
               onGoToPreview={() => handleSetAppMode('preview')}
               onPrint={handlePrint}
+              isLocked={isReportLocked}
             />
           </div>
         )}
@@ -1500,7 +1566,9 @@ export default function App() {
 
               <div className="flex items-center gap-2">
                 <span className="text-[11px] text-slate-500 hidden sm:inline">
-                  (Haga clic sobre cualquier casilla para editar en la hoja)
+                  {isReportLocked
+                    ? '(Planilla bloqueada por aprobado definitivo)'
+                    : '(Haga clic sobre cualquier casilla para editar en la hoja)'}
                 </span>
                 <button
                   type="button"
@@ -1521,6 +1589,7 @@ export default function App() {
                     data={report}
                     onChange={updateReport}
                     onEditSignature={() => setIsSignatureModalOpen(true)}
+                    isLocked={isReportLocked}
                   />
                 </div>
               )}
@@ -1531,6 +1600,7 @@ export default function App() {
                     data={report}
                     onChange={updateReport}
                     onEditSignature={() => setIsSignatureModalOpen(true)}
+                    isLocked={isReportLocked}
                   />
                 </div>
               )}
@@ -1549,6 +1619,7 @@ export default function App() {
                 onOpenSignature={() => setIsSignatureModalOpen(true)}
                 onGoToPreview={() => handleSetAppMode('preview')}
                 onPrint={handlePrint}
+                isLocked={isReportLocked}
               />
             </div>
 
@@ -1594,6 +1665,7 @@ export default function App() {
                     data={report}
                     onChange={updateReport}
                     onEditSignature={() => setIsSignatureModalOpen(true)}
+                    isLocked={isReportLocked}
                   />
                 )}
                 {(activeView === 'both' || activeView === 'page2') && (
@@ -1601,6 +1673,7 @@ export default function App() {
                     data={report}
                     onChange={updateReport}
                     onEditSignature={() => setIsSignatureModalOpen(true)}
+                    isLocked={isReportLocked}
                   />
                 )}
               </div>

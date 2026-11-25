@@ -40,6 +40,7 @@ interface ToolbarProps {
   ) => void;
   onDownloadOfflineHtml?: () => void;
   isDownloadingOfflineHtml?: boolean;
+  isReportLocked?: boolean;
   isDarkMode: boolean;
   onToggleDarkMode: () => void;
 }
@@ -57,6 +58,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onUploadCroquis,
   onDownloadOfflineHtml,
   isDownloadingOfflineHtml = false,
+  isReportLocked = false,
   isDarkMode,
   onToggleDarkMode,
 }) => {
@@ -215,9 +217,13 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <button
               type="button"
               onClick={() => croquisInputRef.current?.click()}
-              disabled={isUploadingCroquis}
-              title="Cargar PDF nuevo o imagen del croquis"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-emerald-300 hover:text-white hover:bg-slate-800 rounded-lg border border-slate-700 text-[11px] font-semibold disabled:opacity-60"
+              disabled={isUploadingCroquis || isReportLocked}
+              title={
+                isReportLocked
+                  ? 'Planilla bloqueada por aprobado definitivo'
+                  : 'Cargar PDF nuevo o imagen del croquis'
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-emerald-300 hover:text-white hover:bg-slate-800 rounded-lg border border-slate-700 text-[11px] font-semibold disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <ImagePlus className="w-3.5 h-3.5 text-emerald-400" />
               <span className="hidden sm:inline">

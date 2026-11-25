@@ -8,15 +8,21 @@ interface ReportPageProps {
   onChange: (updated: Partial<ReportData>) => void;
   onEditSignature?: () => void;
   isPrintMode?: boolean;
+  isLocked?: boolean;
 }
 
 export const ReportPage2: React.FC<ReportPageProps> = ({
   data,
   onChange,
   isPrintMode = false,
+  isLocked = false,
 }) => {
   return (
-    <div className="sheet-page bg-white text-black p-6 font-sans text-xs mx-auto shadow-lg print:shadow-none print:p-0 border border-slate-300 print:border-none relative flex flex-col justify-between">
+    <fieldset
+      disabled={Boolean(isLocked && !isPrintMode)}
+      className="border-0 p-0 m-0 min-w-0"
+    >
+      <div className="sheet-page bg-white text-black p-6 font-sans text-xs mx-auto shadow-lg print:shadow-none print:p-0 border border-slate-300 print:border-none relative flex flex-col justify-between">
       <div className="border-[1.8px] border-black flex flex-col flex-1">
         {/* ================= HEADER SECTION (Identical to Page 1 with "Página 2 de 2") ================= */}
         <div className="grid grid-cols-12 border-b-[1.8px] border-black">
@@ -204,29 +210,31 @@ export const ReportPage2: React.FC<ReportPageProps> = ({
               Evaluación
             </div>
             <div className="flex items-center justify-center gap-4 mt-1 text-[9px]">
-              <label className="flex items-center gap-1.5 cursor-pointer">
+              <label className={`flex items-center gap-1.5 ${isLocked ? 'cursor-default' : 'cursor-pointer'}`}>
                 <span>Aceptable</span>
                 <span
-                  onClick={() =>
+                  onClick={() => {
+                    if (isLocked) return;
                     onChange({
                       palpadorNormalEvaluacion:
                         data.palpadorNormalEvaluacion === 'aceptable' ? '' : 'aceptable',
-                    })
-                  }
+                    });
+                  }}
                   className="w-3.5 h-3.5 border border-black flex items-center justify-center font-bold text-[9px] bg-white select-none"
                 >
                   {data.palpadorNormalEvaluacion === 'aceptable' ? 'X' : ''}
                 </span>
               </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
+              <label className={`flex items-center gap-1.5 ${isLocked ? 'cursor-default' : 'cursor-pointer'}`}>
                 <span>No aceptable</span>
                 <span
-                  onClick={() =>
+                  onClick={() => {
+                    if (isLocked) return;
                     onChange({
                       palpadorNormalEvaluacion:
                         data.palpadorNormalEvaluacion === 'no_aceptable' ? '' : 'no_aceptable',
-                    })
-                  }
+                    });
+                  }}
                   className="w-3.5 h-3.5 border border-black flex items-center justify-center font-bold text-[9px] bg-white select-none"
                 >
                   {data.palpadorNormalEvaluacion === 'no_aceptable' ? 'X' : ''}
@@ -242,6 +250,7 @@ export const ReportPage2: React.FC<ReportPageProps> = ({
             data={data}
             onChange={onChange}
             isPrintMode={isPrintMode}
+            isLocked={isLocked}
           />
         </div>
 
@@ -278,6 +287,7 @@ export const ReportPage2: React.FC<ReportPageProps> = ({
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </fieldset>
   );
 };
