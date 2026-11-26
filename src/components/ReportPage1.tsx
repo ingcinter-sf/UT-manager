@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
-import { ReportData, EnsayoRow, ReparacionRow } from '../types';
+import { ReportData, EnsayoRow, ReparacionRow, SoldadorOption } from '../types';
 import { CinterLogo } from './CinterLogo';
 import { InspectorStamp, CircularOkStamp } from './InspectorStamp';
 import {
   calculateGananciaExploracion,
   ESPESOR_RANGO_OPTIONS,
   formatRangoAplicado,
+  formatSoldadoresLabel,
+  getActiveSoldadoresRoster,
+  getReportSoldadores,
   normalizeCorrelativeFallas,
-  SOLDADORES_CALIFICADOS,
 } from '../utils';
 
 interface ReportPageProps {
@@ -16,6 +18,8 @@ interface ReportPageProps {
   onEditSignature?: () => void;
   isPrintMode?: boolean;
   isLocked?: boolean;
+  customSoldadores?: SoldadorOption[];
+  removedSoldadores?: string[];
 }
 
 export const ReportPage1: React.FC<ReportPageProps> = ({
@@ -24,8 +28,13 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
   onEditSignature,
   isPrintMode,
   isLocked = false,
+  customSoldadores = [],
+  removedSoldadores = [],
 }) => {
   const [manualSoldador, setManualSoldador] = useState(false);
+  const [multiSoldadorOpen, setMultiSoldadorOpen] = useState(false);
+  const involvedWelders = getReportSoldadores(data);
+  const allSoldadorOptions = getActiveSoldadoresRoster(customSoldadores, removedSoldadores);
   const handleTablaRegistroChange = (index: number, field: keyof EnsayoRow, value: string) => {
     if (isLocked) return;
     const updated = data.tablaRegistro.map((row, idx) =>
@@ -332,7 +341,7 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
 
         {/* ================= SOLDADOR, OPERADOR & IDENTIFICACIÓN PIEZA ================= */}
         <div className="px-3 py-1.5 space-y-1 text-[11px]">
-          <div className="flex items-center">
+          <div className="flex items-center relative">
             <span className="font-bold underline underline-offset-2 mr-2">Soldador (cuño):</span>
             {isPrintMode ? (
               <span className="flex-1 font-bold text-blue-900 px-1">{data.soldadorCuno}</span>
@@ -341,7 +350,13 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
                 <input
                   type="text"
                   value={data.soldadorCuno}
-                  onChange={(e) => onChange({ soldadorCuno: e.target.value })}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    onChange({
+                      soldadorCuno: val,
+                      soldadoresInvolucrados: val.trim() ? [val.trim()] : [],
+                    });
+                  }}
                   placeholder="Nombre (Cuño)"
                   className="flex-1 font-bold text-blue-900 px-1 focus:bg-yellow-50 focus:outline-none"
                 />
@@ -354,29 +369,102 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
                 </button>
               </div>
             ) : (
-              <select
-                value={data.soldadorCuno}
-                onChange={(e) => {
-                  if (e.target.value === '__OTRO__') {
-                    setManualSoldador(true);
-                    return;
+              <div className="flex-1 flex items-center gap-1 min-w-0">
+                <select
+                  value={
+                    involvedWelders.length > 1
+                      ? '__MULTI__'
+                      : data.soldadorCuno
                   }
-                  onChange({ soldadorCuno: e.target.value });
-                }}
-                className="flex-1 font-bold text-blue-900 px-1 bg-transparent focus:bg-yellow-50 focus:outline-none cursor-pointer print:appearance-none"
-              >
-                <option value=""></option>
-                {data.soldadorCuno &&
-                  !SOLDADORES_CALIFICADOS.some((s) => s.label === data.soldadorCuno) && (
-                    <option value={data.soldadorCuno}>{data.soldadorCuno}</option>
+                  onChange={(e) => {
+                    if (e.target.value === '__OTRO__') {
+                      setManualSoldador(true);
+                      return;
+                    }
+                    if (e.target.value === '__MULTI__') {
+                      setMultiSoldadorOpen(true);
+                      return;
+                    }
+                    const next = e.target.value ? [e.target.value] : [];
+                    onChange({
+                      soldadorCuno: e.target.value,
+                      soldadoresInvolucrados: next,
+                    });
+                  }}
+                  className="flex-1 min-w-0 font-bold text-blue-900 px-1 bg-transparent focus:bg-yellow-50 focus:outline-none cursor-pointer print:appearance-none"
+                >
+                  <option value=""></option>
+                  {involvedWelders.length > 1 && (
+                    <option value="__MULTI__">{data.soldadorCuno}</option>
                   )}
-                {SOLDADORES_CALIFICADOS.map((s) => (
-                  <option key={s.cuno} value={s.label}>
-                    {s.label}
-                  </option>
-                ))}
-                <option value="__OTRO__">+ Otro (ingresar manual)...</option>
-              </select>
+                  {data.soldadorCuno &&
+                    involvedWelders.length <= 1 &&
+                    !allSoldadorOptions.some((s) => s.label === data.soldadorCuno) && (
+                      <option value={data.soldadorCuno}>{data.soldadorCuno}</option>
+                    )}
+                  {allSoldadorOptions.map((s) => (
+                    <option key={s.label} value={s.label}>
+                      {s.label}
+                    </option>
+                  ))}
+                  <option value="__OTRO__">+ Otro (ingresar manual)...</option>
+                </select>
+                {!isLocked && (
+                  <button
+                    type="button"
+                    onClick={() => setMultiSoldadorOpen((v) => !v)}
+                    className="no-print text-[9.5px] font-semibold text-blue-700 hover:underline px-1.5 py-0.5 rounded border border-blue-200 bg-blue-50 whitespace-nowrap shrink-0"
+                    title="Tildar 1 o más soldadores involucrados"
+                  >
+                    {involvedWelders.length > 1
+                      ? `Varios (${involvedWelders.length})`
+                      : '+ Varios'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!isPrintMode && !isLocked && multiSoldadorOpen && (
+              <div className="no-print absolute left-0 top-full mt-1 z-30 w-80 bg-white border border-slate-300 rounded-xl shadow-xl p-2.5 space-y-2 text-[11px]">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-1">
+                  <span className="font-bold text-slate-800">
+                    Tildar soldadores ({involvedWelders.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMultiSoldadorOpen(false)}
+                    className="text-blue-700 font-bold hover:underline"
+                  >
+                    Listo
+                  </button>
+                </div>
+                <div className="max-h-44 overflow-y-auto space-y-1">
+                  {allSoldadorOptions.map((s) => {
+                    const checked = involvedWelders.includes(s.label);
+                    return (
+                      <label
+                        key={s.label}
+                        className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-slate-100 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            const next = checked
+                              ? involvedWelders.filter((w) => w !== s.label)
+                              : [...involvedWelders, s.label];
+                            onChange({
+                              soldadoresInvolucrados: next,
+                              soldadorCuno: formatSoldadoresLabel(next),
+                            });
+                          }}
+                        />
+                        <span className="font-medium text-slate-800">{s.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
           <div className="flex items-center">

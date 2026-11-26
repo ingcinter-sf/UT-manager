@@ -6,6 +6,7 @@ import {
   ObraItem,
   PiezaItem,
   ReportData,
+  SoldadorOption,
 } from '../types';
 import { blankReport } from '../initialData';
 import {
@@ -17,6 +18,7 @@ import {
   filesToFolderItems,
   FolderFileItem,
   formatMesRegistro,
+  getActiveSoldadoresRoster,
   getNextUtForCaratula,
   inferFolderContextFromPath,
   isPiezaEvaluada,
@@ -36,7 +38,6 @@ import {
   readCroquisFileWithMetadata,
   reconcileCaratulaHojasResumen,
   sortPiezasForCaratula,
-  SOLDADORES_CALIFICADOS,
   syncCaratulaAfterPiezaControl,
   syncObraWithReportUpdate,
 } from '../utils';
@@ -84,6 +85,8 @@ interface ObrasWorkspaceProps {
   onExportApprovedPdf: (obra: ObraItem, caratula: CaratulaConfig) => void;
   onNotify: (msg: string) => void;
   onHojaPreviewChange?: (isOpen: boolean) => void;
+  customSoldadores?: SoldadorOption[];
+  removedSoldadores?: string[];
 }
 
 const ESTADO_META: Record<
@@ -124,6 +127,8 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   onExportApprovedPdf,
   onNotify,
   onHojaPreviewChange,
+  customSoldadores = [],
+  removedSoldadores = [],
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [estadoFilter, setEstadoFilter] = useState<'TODAS' | ObraEstado>('TODAS');
@@ -1878,12 +1883,12 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 >
                   <option value="">Opcional (seleccionar)</option>
                   {newPiezaSoldador &&
-                    !SOLDADORES_CALIFICADOS.some((s) => s.label === newPiezaSoldador) && (
-                      <option value={newPiezaSoldador}>{newPiezaSoldador}</option>
-                    )}
-                  {SOLDADORES_CALIFICADOS.map((s) => (
-                    <option key={s.cuno} value={s.label}>
-                      {s.nombre} (Cuño {s.cuno})
+                    !getActiveSoldadoresRoster(customSoldadores, removedSoldadores).some(
+                      (s) => s.label === newPiezaSoldador
+                    ) && <option value={newPiezaSoldador}>{newPiezaSoldador}</option>}
+                  {getActiveSoldadoresRoster(customSoldadores, removedSoldadores).map((s) => (
+                    <option key={s.label} value={s.label}>
+                      {s.nombre} {s.cuno ? `(Cuño ${s.cuno})` : ''}
                     </option>
                   ))}
                   <option value="__OTRO__">+ Otro (manual)...</option>

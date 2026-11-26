@@ -1,22 +1,29 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { DetailStatus, EnsayoRow, ReportData } from '../types';
+import { DetailStatus, EnsayoRow, ReportData, SoldadorOption } from '../types';
 import {
   buildDetailZonePatch,
   calculateGananciaExploracion,
+  computeSoldadoresBreakdownForReport,
+  createSoldadorOption,
   DetailLetter,
   ESPESOR_RANGO_OPTIONS,
   EXTENDED_DETAIL_LETTERS,
   formatRangoAplicado,
+  formatSoldadoresLabel,
+  formatWelderAssignmentNotice,
+  formatWeldUnits,
   getActiveDetailLetters,
+  getActiveSoldadoresRoster,
   getDetailZoneData,
   getNextAvailableZoneLetter,
+  getReportSoldadores,
   getSuggestedRangoFromEspesores,
   getThicknessOption,
   hasEnsayoRowData,
   isCoreDetailLetter,
   normalizeCorrelativeFallas,
   readCroquisFileWithMetadata,
-  SOLDADORES_CALIFICADOS,
+  roundWeldUnits,
 } from '../utils';
 import { blankReport } from '../initialData';
 import {
@@ -37,6 +44,8 @@ import {
   ChevronDown,
   ChevronUp,
   Upload,
+  Search,
+  RotateCcw,
 } from 'lucide-react';
 
 interface CardsEditorProps {
@@ -46,6 +55,9 @@ interface CardsEditorProps {
   onGoToPreview: () => void;
   onPrint: () => void;
   isLocked?: boolean;
+  customSoldadores?: SoldadorOption[];
+  removedSoldadores?: string[];
+  onAddCustomSoldador?: (s: SoldadorOption) => void;
 }
 
 interface DetailCardControlProps {
@@ -158,6 +170,9 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   onGoToPreview,
   onPrint,
   isLocked = false,
+  customSoldadores = [],
+  removedSoldadores = [],
+  onAddCustomSoldador,
 }) => {
   const handleGainChange = (
     field: 'gananciaReferencia' | 'correccionTransferencia' | 'gananciaBarrido',
@@ -193,11 +208,119 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   };
 
   const [minVisibleRows, setMinVisibleRows] = useState(0);
-  const [manualSoldador, setManualSoldador] = useState(false);
+  const [soldadorSearch, setSoldadorSearch] = useState('');
+  const [showAddCustomSoldador, setShowAddCustomSoldador] = useState(false);
+  const [customSoldadorNombre, setCustomSoldadorNombre] = useState('');
+  const [customSoldadorCuno, setCustomSoldadorCuno] = useState('');
   const [isHeaderExpanded, setIsHeaderExpanded] = useState(
     () => !(data.obra.trim() && data.identificacionPieza.trim())
   );
   const croquisFileInputRef = useRef<HTMLInputElement>(null);
+
+  const involvedWelders = getReportSoldadores(data);
+  const welderBreakdown = computeSoldadoresBreakdownForReport(data);
+
+  const allSoldadorOptions: SoldadorOption[] = (() => {
+    const map = new Map<string, SoldadorOption>();
+    for (const s of getActiveSoldadoresRoster(customSoldadores, removedSoldadores)) {
+      map.set(s.label, s);
+    }
+    for (const w of involvedWelders) {
+      if (!map.has(w)) {
+        map.set(w, { nombre: w, cuno: '', label: w });
+      }
+    }
+    return Array.from(map.values());
+  })();
+
+  const handleToggleSoldador = (label: string) => {
+    if (isLocked) return;
+    const exists = involvedWelders.includes(label);
+    const nextList = exists
+      ? involvedWelders.filter((w) => w !== label)
+      : [...involvedWelders, label];
+
+    const updates: Partial<ReportData> = {
+      soldadoresInvolucrados: nextList,
+      soldadorCuno: formatSoldadoresLabel(nextList),
+    };
+
+    if (data.soldadoresUnidadesEditadas) {
+      const nextOverrides = { ...data.soldadoresUnidadesEditadas };
+      if (exists) {
+        delete nextOverrides[label];
+      }
+      updates.soldadoresUnidadesEditadas =
+        Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined;
+    }
+
+    if (exists && Array.isArray(data.tablaRegistro)) {
+      updates.tablaRegistro = data.tablaRegistro.map((r) =>
+        r.soldadorCuno === label
+          ? { ...r, soldadorCuno: nextList.length === 1 ? nextList[0] : '' }
+          : r
+      );
+    } else if (!exists && nextList.length === 1 && Array.isArray(data.tablaRegistro)) {
+      updates.tablaRegistro = data.tablaRegistro.map((r) =>
+        hasEnsayoRowData(r) && !r.soldadorCuno ? { ...r, soldadorCuno: nextList[0] } : r
+      );
+    }
+
+    onChange(updates);
+  };
+
+  const handleAddInlineCustomSoldador = () => {
+    if (isLocked) return;
+    const nombre = customSoldadorNombre.trim();
+    const cuno = customSoldadorCuno.trim();
+    if (!nombre) return;
+    const option = createSoldadorOption(nombre, cuno);
+    onAddCustomSoldador?.(option);
+    if (!involvedWelders.includes(option.label)) {
+      handleToggleSoldador(option.label);
+    }
+    setCustomSoldadorNombre('');
+    setCustomSoldadorCuno('');
+    setShowAddCustomSoldador(false);
+  };
+
+  const handleEditWelderAllocation = (
+    welderLabel: string,
+    field: 'aprobadas' | 'rechazadas',
+    rawVal: string
+  ) => {
+    if (isLocked) return;
+    const parsed = parseFloat(rawVal.replace(',', '.'));
+    const numeric = isNaN(parsed) || parsed < 0 ? 0 : parsed;
+    const currentAlloc = welderBreakdown.allocations.find(
+      (a) => a.soldadorLabel === welderLabel
+    );
+    const prevOverride = data.soldadoresUnidadesEditadas?.[welderLabel];
+    const nextAprobadas =
+      field === 'aprobadas'
+        ? numeric
+        : prevOverride?.aprobadas ?? currentAlloc?.aprobadasAuto ?? 0;
+    const nextRechazadas =
+      field === 'rechazadas'
+        ? numeric
+        : prevOverride?.rechazadas ?? currentAlloc?.rechazadasAuto ?? 0;
+
+    onChange({
+      soldadoresUnidadesEditadas: {
+        ...(data.soldadoresUnidadesEditadas || {}),
+        [welderLabel]: {
+          ...(prevOverride || {}),
+          aprobadas: nextAprobadas,
+          rechazadas: nextRechazadas,
+        },
+      },
+    });
+  };
+
+  const handleResetWelderAllocations = () => {
+    if (isLocked) return;
+    onChange({ soldadoresUnidadesEditadas: undefined });
+  };
 
   const handlePieceCroquisUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isLocked) {
@@ -232,7 +355,8 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
 
   useEffect(() => {
     setMinVisibleRows(0);
-    setManualSoldador(false);
+    setSoldadorSearch('');
+    setShowAddCustomSoldador(false);
   }, [data.identificacionPieza, data.ensayoNumero]);
 
   const missingChecklist: Array<{ id: string; label: string; expandHeader?: boolean }> = [];
@@ -242,7 +366,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   if (!data.instrumento) {
     missingChecklist.push({ id: 'card-instrumento', label: 'Equipo (USM100 / USM36)' });
   }
-  if (!data.soldadorCuno.trim()) {
+  if (involvedWelders.length === 0) {
     missingChecklist.push({ id: 'card-soldador', label: 'Soldador (cuño)' });
   }
   if (!data.resultadoEnsayo) {
@@ -417,9 +541,16 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
       );
       if (firstEmptyIdx === -1) return;
       setMinVisibleRows((prev) => Math.max(prev, firstEmptyIdx + 1));
+      const defaultWelder = involvedWelders.length === 1 ? involvedWelders[0] : '';
       rawUpdated = data.tablaRegistro.map((r, i) =>
         i === firstEmptyIdx
-          ? { ...r, lugarEnsayo: sector, confirmada: true, reparacionConfirmada: false }
+          ? {
+              ...r,
+              lugarEnsayo: sector,
+              confirmada: true,
+              reparacionConfirmada: false,
+              ...(defaultWelder ? { soldadorCuno: defaultWelder } : {}),
+            }
           : r
       );
     }
@@ -454,7 +585,10 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
 
   const handleRowFieldChange = (
     idx: number,
-    field: keyof Pick<EnsayoRow, 'lugarEnsayo' | 'profundidad' | 'longitudAprox' | 'gradoFallas'>,
+    field: keyof Pick<
+      EnsayoRow,
+      'lugarEnsayo' | 'profundidad' | 'longitudAprox' | 'gradoFallas' | 'soldadorCuno'
+    >,
     value: string
   ) => {
     if (isLocked) return;
@@ -481,11 +615,13 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
     const existingCount = data.tablaRegistro.filter(
       (r) => hasEnsayoRowData(r) || Boolean(r.numFallas)
     ).length;
+    const defaultWelder = involvedWelders.length === 1 ? involvedWelders[0] : '';
     const updated = data.tablaRegistro.map((r, i) =>
       i === nextIdx
         ? {
             ...r,
             numFallas: (existingCount + 1).toString(),
+            ...(defaultWelder ? { soldadorCuno: defaultWelder } : {}),
           }
         : r
     );
@@ -1007,58 +1143,269 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
           <fieldset disabled={isLocked} className="border-0 p-0 m-0 min-w-0 flex-1">
             <div className="p-5 space-y-4 flex-1 text-xs">
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block font-semibold text-slate-700">Soldador (cuño)</label>
-                {manualSoldador ? (
-                  <button
-                    type="button"
-                    onClick={() => setManualSoldador(false)}
-                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 hover:underline"
-                  >
-                    Volver al desplegable
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setManualSoldador(true)}
-                    className="text-[11px] font-medium text-slate-500 hover:text-blue-600 hover:underline"
-                  >
-                    Ingresar manual
-                  </button>
-                )}
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block font-semibold text-slate-700">
+                  Soldadores involucrados (tildar 1 o más)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowAddCustomSoldador((v) => !v)}
+                  className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 hover:underline whitespace-nowrap"
+                >
+                  {showAddCustomSoldador ? 'Cerrar alta' : '+ Nuevo soldador'}
+                </button>
               </div>
-              {manualSoldador ? (
+
+              {showAddCustomSoldador && (
+                <div className="mb-2.5 p-2.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2">
+                  <div className="grid grid-cols-12 gap-2">
+                    <input
+                      type="text"
+                      value={customSoldadorNombre}
+                      onChange={(e) => setCustomSoldadorNombre(e.target.value)}
+                      placeholder="Nombre y apellido"
+                      className="col-span-7 border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                    <input
+                      type="text"
+                      value={customSoldadorCuno}
+                      onChange={(e) => setCustomSoldadorCuno(e.target.value)}
+                      placeholder="Cuño"
+                      className="col-span-3 border border-slate-300 rounded-lg px-2 py-1.5 bg-white text-slate-800 font-mono text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddInlineCustomSoldador}
+                      className="col-span-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg px-2 py-1.5 text-[11px]"
+                    >
+                      Sumar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {involvedWelders.length > 0 && (
+                <div className="mb-2 p-2 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] font-semibold text-slate-800">
+                    Seleccionados ({involvedWelders.length}):{' '}
+                    <span className="text-blue-700 font-bold">
+                      {formatSoldadoresLabel(involvedWelders)}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="relative mb-2">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  value={data.soldadorCuno}
-                  onChange={(e) => onChange({ soldadorCuno: e.target.value })}
-                  placeholder="Ej. SANDOVAL (23)"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  value={soldadorSearch}
+                  onChange={(e) => setSoldadorSearch(e.target.value)}
+                  placeholder="Filtrar por nombre o cuño..."
+                  className="w-full pl-8 pr-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-[11px] text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-none"
                 />
-              ) : (
-                <select
-                  value={data.soldadorCuno}
-                  onChange={(e) => {
-                    if (e.target.value === '__OTRO__') {
-                      setManualSoldador(true);
-                      return;
-                    }
-                    onChange({ soldadorCuno: e.target.value });
-                  }}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold text-slate-800 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                >
-                  <option value="">-- Seleccionar soldador calificado --</option>
-                  {data.soldadorCuno &&
-                    !SOLDADORES_CALIFICADOS.some((s) => s.label === data.soldadorCuno) && (
-                      <option value={data.soldadorCuno}>{data.soldadorCuno}</option>
-                    )}
-                  {SOLDADORES_CALIFICADOS.map((s) => (
-                    <option key={s.cuno} value={s.label}>
-                      {s.nombre} (Cuño {s.cuno})
-                    </option>
-                  ))}
-                  <option value="__OTRO__">+ Otro soldador (ingreso manual)...</option>
-                </select>
+              </div>
+
+              <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-xl bg-slate-50/70 p-1.5 grid grid-cols-1 sm:grid-cols-2 gap-1">
+                {allSoldadorOptions
+                  .filter((s) => {
+                    const q = soldadorSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      s.nombre.toLowerCase().includes(q) ||
+                      s.cuno.toLowerCase().includes(q) ||
+                      s.label.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((s) => {
+                    const checked = involvedWelders.includes(s.label);
+                    return (
+                      <label
+                        key={s.label}
+                        className={`flex items-center gap-2 px-2 py-1.5 rounded-lg border text-[11px] cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-blue-50 border-blue-300 text-blue-900 font-bold'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => handleToggleSoldador(s.label)}
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 shrink-0"
+                        />
+                        <span className="truncate flex-1">{s.nombre}</span>
+                        {s.cuno && (
+                          <span className="font-mono text-[10px] text-slate-500 shrink-0 tabular-nums">
+                            {s.cuno}
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+              </div>
+
+              {/* Live Welding Units Preview & Editable Breakdown */}
+              {(involvedWelders.length > 0 || welderBreakdown.longitudMm > 0) && (
+                <div className="mt-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] font-bold text-slate-800">
+                      Cómputo Soldadores (300 mm = 1 unid.)
+                    </div>
+                    <div className="text-[11px] text-slate-600 tabular-nums">
+                      {welderBreakdown.longitudMm > 0 ? (
+                        <>
+                          {welderBreakdown.longitudMm} mm ·{' '}
+                          <strong className="text-slate-900">
+                            {welderBreakdown.totalUnidades} unid.
+                          </strong>
+                          {welderBreakdown.isCompleted
+                            ? ' · Registrado'
+                            : ' · Pendiente dictamen'}
+                        </>
+                      ) : (
+                        <span>Completá sumatoria de longitud en Tarjeta 4</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {welderBreakdown.unassignedDefectIndices.length > 0 && (
+                    <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 space-y-1.5">
+                      <div className="text-[10.5px] font-bold text-amber-800">
+                        Hay defectos sin asignar a un soldador específico:
+                      </div>
+                      {welderBreakdown.unassignedDefectIndices.map((rowIdx) => {
+                        const r = data.tablaRegistro[rowIdx];
+                        return (
+                          <div
+                            key={r.id}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="text-amber-900 font-medium">
+                              Falla Nº {r.numFallas || rowIdx + 1}{' '}
+                              {r.lugarEnsayo ? `(Det. ${r.lugarEnsayo})` : ''}
+                            </span>
+                            <select
+                              value={r.soldadorCuno || ''}
+                              onChange={(e) =>
+                                handleRowFieldChange(rowIdx, 'soldadorCuno', e.target.value)
+                              }
+                              className="border border-amber-300 rounded px-2 py-1 bg-white text-[11px] font-semibold text-slate-800"
+                            >
+                              <option value="">Elegir soldador...</option>
+                              {involvedWelders.map((w) => (
+                                <option key={w} value={w}>
+                                  {w}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {welderBreakdown.allocations.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="px-2.5 py-2 rounded-lg bg-emerald-50/80 border border-emerald-200 text-[11px] font-semibold text-emerald-950 leading-snug">
+                        {formatWelderAssignmentNotice(welderBreakdown.allocations)}
+                      </div>
+
+                      {welderBreakdown.allocations.map((alloc) => (
+                        <div
+                          key={alloc.soldadorLabel}
+                          className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-slate-800 truncate">
+                              {alloc.soldadorLabel}
+                            </div>
+                            <div className="text-[10px] text-slate-500 tabular-nums">
+                              Base: {formatWeldUnits(alloc.shareUnidades)} unid. · Errores:{' '}
+                              {alloc.assignedErrors}
+                              {alloc.isEdited ? ' · Editado manualmente' : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <label className="flex items-center gap-1 text-[10.5px] font-semibold text-emerald-700">
+                              <span>Aprob.</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.5"
+                                value={alloc.aprobadas}
+                                onChange={(e) =>
+                                  handleEditWelderAllocation(
+                                    alloc.soldadorLabel,
+                                    'aprobadas',
+                                    e.target.value
+                                  )
+                                }
+                                className="w-14 border border-slate-300 rounded px-1.5 py-0.5 text-center font-bold text-emerald-800 bg-white tabular-nums"
+                              />
+                            </label>
+                            <label className="flex items-center gap-1 text-[10.5px] font-semibold text-red-700">
+                              <span>Rech.</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.5"
+                                value={alloc.rechazadas}
+                                onChange={(e) =>
+                                  handleEditWelderAllocation(
+                                    alloc.soldadorLabel,
+                                    'rechazadas',
+                                    e.target.value
+                                  )
+                                }
+                                className="w-14 border border-slate-300 rounded px-1.5 py-0.5 text-center font-bold text-red-800 bg-white tabular-nums"
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      ))}
+
+                      {(() => {
+                        const assignedSum = roundWeldUnits(
+                          welderBreakdown.allocations.reduce(
+                            (acc, a) => acc + a.aprobadas + a.rechazadas,
+                            0
+                          )
+                        );
+                        const hasCustom =
+                          Boolean(data.soldadoresUnidadesEditadas) &&
+                          Object.keys(data.soldadoresUnidadesEditadas || {}).length > 0;
+                        const showsDiff =
+                          welderBreakdown.allocations.length >= 2 &&
+                          welderBreakdown.totalUnidades > 0 &&
+                          Math.abs(assignedSum - welderBreakdown.totalUnidades) > 0.01;
+                        if (!hasCustom && !showsDiff) return null;
+                        return (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                            {showsDiff ? (
+                              <span className="text-[10.5px] font-semibold text-amber-800 tabular-nums">
+                                Sumatoria asignada: {formatWeldUnits(assignedSum)} /{' '}
+                                {welderBreakdown.totalUnidades} unid.
+                              </span>
+                            ) : (
+                              <span />
+                            )}
+                            {hasCustom && (
+                              <button
+                                type="button"
+                                onClick={handleResetWelderAllocations}
+                                className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-slate-600 hover:text-blue-700"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Recalcular automático</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
@@ -1603,6 +1950,43 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                               <Trash2 className="w-3.5 h-3.5 inline" />
                             </button>
                           </div>
+                        </div>
+
+                        {/* Soldador responsable del defecto (para múltiples soldadores) */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                          <span className="text-[10.5px] font-semibold text-slate-600">
+                            Soldador del defecto:
+                          </span>
+                          <select
+                            value={
+                              row.soldadorCuno ||
+                              (involvedWelders.length === 1 ? involvedWelders[0] : '')
+                            }
+                            onChange={(e) =>
+                              handleRowFieldChange(idx, 'soldadorCuno', e.target.value)
+                            }
+                            className={`h-7 border rounded px-2 text-[11px] font-semibold bg-white focus:ring-1 focus:ring-blue-500 focus:outline-none ${
+                              involvedWelders.length > 1 && !row.soldadorCuno
+                                ? 'border-amber-400 text-amber-800'
+                                : 'border-slate-300 text-slate-800'
+                            }`}
+                          >
+                            <option value="">
+                              {involvedWelders.length > 1
+                                ? '-- Asignar soldador involucrado --'
+                                : involvedWelders.length === 1
+                                ? involvedWelders[0]
+                                : '-- Seleccionar soldador --'}
+                            </option>
+                            {(involvedWelders.length > 0
+                              ? involvedWelders
+                              : allSoldadorOptions.map((o) => o.label)
+                            ).map((w) => (
+                              <option key={w} value={w}>
+                                {w}
+                              </option>
+                            ))}
+                          </select>
                         </div>
 
                         {/* Confirmation Action Buttons Row: Zona OK / Falla Confirmada / Reparación OK */}

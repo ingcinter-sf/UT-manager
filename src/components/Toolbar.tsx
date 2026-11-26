@@ -15,13 +15,14 @@ import {
   FileDown,
   Sun,
   Moon,
+  Flame,
 } from 'lucide-react';
 import { ReportData } from '../types';
 import { readCroquisFileWithMetadata } from '../utils';
 import { blankReport } from '../initialData';
 import cinterLogoImg from '../assets/cinter-logo.png';
 
-export type MainAppMode = 'obras' | 'cards' | 'preview' | 'split';
+export type MainAppMode = 'obras' | 'soldadores' | 'cards' | 'preview' | 'split';
 
 interface ToolbarProps {
   appMode: MainAppMode;
@@ -129,7 +130,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     }
   };
 
-  const isEditingReport = appMode !== 'obras';
+  const isEditingReport = appMode !== 'obras' && appMode !== 'soldadores';
   const isOfflineStandalone =
     import.meta.env.VITE_OFFLINE_SINGLEFILE === 'true' ||
     (typeof window !== 'undefined' && window.location.protocol === 'file:');
@@ -167,6 +168,19 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           >
             <FolderKanban className="w-3.5 h-3.5" />
             <span>Obras y Control</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAppMode('soldadores')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
+              appMode === 'soldadores'
+                ? 'bg-blue-600 text-white shadow'
+                : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>Soldadores</span>
           </button>
 
           <div className="h-4 w-px bg-slate-700 mx-0.5" aria-hidden="true" />

@@ -5,13 +5,15 @@
 
 import React, { useState, useEffect } from 'react';
 import { modeloActualizadoReport, blankReport, initialObras } from './initialData';
-import { CaratulaConfig, ObraItem, PiezaItem, ReportData } from './types';
+import { CaratulaConfig, ObraItem, PiezaItem, ReportData, SoldadorManualRecord, SoldadorOption } from './types';
 import { Toolbar, MainAppMode } from './components/Toolbar';
 import { ReportPage1 } from './components/ReportPage1';
 import { ReportPage2 } from './components/ReportPage2';
 import { CardsEditor } from './components/CardsEditor';
 import { ObrasWorkspace } from './components/ObrasWorkspace';
+import { SoldadoresWorkspace } from './components/SoldadoresWorkspace';
 import { SignatureModal } from './components/SignatureModal';
+import { WelderOkNoticeModal } from './components/WelderOkNoticeModal';
 import {
   buildReportForPieza,
   calculateGananciaExploracion,
@@ -22,6 +24,7 @@ import {
   computeSumatoriaLongSold,
   formatRangoAplicado,
   getActiveDetailThicknesses,
+  getActiveSoldadoresRoster,
   getNextUtForCaratula,
   getSuggestedRangoFromEspesores,
   hasAnyDetailLongSold,
@@ -38,15 +41,27 @@ import {
 } from './utils';
 import {
   compareStorageMeta,
+  loadCustomSoldadoresFromIDBWithMeta,
+  loadCustomSoldadoresFromLocalStorage,
   loadObrasFromIDBWithMeta,
   loadObrasFromLocalStorage,
   loadRawLocalCompactObras,
+  loadRemovedSoldadoresFromIDBWithMeta,
+  loadRemovedSoldadoresFromLocalStorage,
   loadReportFromIDBWithMeta,
   loadReportFromLocalStorage,
+  loadSoldadorRecordsFromIDBWithMeta,
+  loadSoldadorRecordsFromLocalStorage,
+  persistCustomSoldadores,
+  persistCustomSoldadoresToLocalStorageSync,
   persistObras,
   persistObrasToLocalStorageSync,
+  persistRemovedSoldadores,
+  persistRemovedSoldadoresToLocalStorageSync,
   persistReport,
   persistReportToLocalStorageSync,
+  persistSoldadorRecords,
+  persistSoldadorRecordsToLocalStorageSync,
   stripCompactTokensFromObras,
 } from './storage';
 import {
@@ -192,7 +207,13 @@ const mergeWithSeededObras = (parsed: ObraItem[]): ObraItem[] => {
   return merged;
 };
 
-const readOfflineSeed = (): { obras?: ObraItem[]; activeReport?: ReportData } | null => {
+const readOfflineSeed = (): {
+  obras?: ObraItem[];
+  activeReport?: ReportData;
+  customSoldadores?: SoldadorOption[];
+  removedSoldadores?: string[];
+  soldadorManualRecords?: SoldadorManualRecord[];
+} | null => {
   if (typeof document === 'undefined') return null;
   try {
     const el = document.getElementById('cinter-offline-seed');
@@ -243,6 +264,51 @@ export default function App() {
     return initialObras;
   });
 
+  const initialLocalCustomSoldadoresRef = React.useRef<ReturnType<
+    typeof loadCustomSoldadoresFromLocalStorage
+  > | null>(null);
+  if (initialLocalCustomSoldadoresRef.current === null) {
+    initialLocalCustomSoldadoresRef.current = loadCustomSoldadoresFromLocalStorage();
+  }
+
+  const initialLocalSoldadorRecordsRef = React.useRef<ReturnType<
+    typeof loadSoldadorRecordsFromLocalStorage
+  > | null>(null);
+  if (initialLocalSoldadorRecordsRef.current === null) {
+    initialLocalSoldadorRecordsRef.current = loadSoldadorRecordsFromLocalStorage();
+  }
+
+  const [customSoldadores, setCustomSoldadores] = useState<SoldadorOption[]>(() => {
+    const ls = initialLocalCustomSoldadoresRef.current?.soldadores;
+    if (Array.isArray(ls)) return ls;
+    const seed = readOfflineSeed();
+    if (seed && Array.isArray(seed.customSoldadores)) return seed.customSoldadores;
+    return [];
+  });
+
+  const initialLocalRemovedSoldadoresRef = React.useRef<ReturnType<
+    typeof loadRemovedSoldadoresFromLocalStorage
+  > | null>(null);
+  if (initialLocalRemovedSoldadoresRef.current === null) {
+    initialLocalRemovedSoldadoresRef.current = loadRemovedSoldadoresFromLocalStorage();
+  }
+
+  const [removedSoldadores, setRemovedSoldadores] = useState<string[]>(() => {
+    const ls = initialLocalRemovedSoldadoresRef.current?.removed;
+    if (Array.isArray(ls)) return ls;
+    const seed = readOfflineSeed();
+    if (seed && Array.isArray(seed.removedSoldadores)) return seed.removedSoldadores;
+    return [];
+  });
+
+  const [soldadorManualRecords, setSoldadorManualRecords] = useState<SoldadorManualRecord[]>(() => {
+    const ls = initialLocalSoldadorRecordsRef.current?.records;
+    if (Array.isArray(ls)) return ls;
+    const seed = readOfflineSeed();
+    if (seed && Array.isArray(seed.soldadorManualRecords)) return seed.soldadorManualRecords;
+    return [];
+  });
+
   const [selectedObraId, setSelectedObraId] = useState<string | null>(null);
   const [selectedCaratulaId, setSelectedCaratulaId] = useState<string | null>(null);
   const [activePiezaId, setActivePiezaId] = useState<string | null>(null);
@@ -262,6 +328,7 @@ export default function App() {
   const [isHojaResumenOpen, setIsHojaResumenOpen] = useState(false);
   const [isDownloadingOfflineHtml, setIsDownloadingOfflineHtml] = useState(false);
   const [isApprovedEditUnlocked, setIsApprovedEditUnlocked] = useState(false);
+  const [welderOkNoticeOpen, setWelderOkNoticeOpen] = useState(false);
   const [batchExportTarget, setBatchExportTarget] = useState<{
     obra: ObraItem;
     caratula: CaratulaConfig;
@@ -269,16 +336,33 @@ export default function App() {
   } | null>(null);
   const batchPrintContainerRef = React.useRef<HTMLDivElement>(null);
   const lastLoadedReportRef = React.useRef<ReportData | null>(null);
+  const prevResultadoForNoticeRef = React.useRef<ReportData['resultadoEnsayo']>(
+    report.resultadoEnsayo
+  );
+  const skipNextOkNoticeRef = React.useRef(false);
   const lastPersistedObrasRef = React.useRef<ObraItem[] | null>(null);
   const lastPersistedReportRef = React.useRef<ReportData | null>(null);
+  const lastPersistedCustomSoldadoresRef = React.useRef<SoldadorOption[] | null>(null);
+  const lastPersistedRemovedSoldadoresRef = React.useRef<string[] | null>(null);
+  const lastPersistedSoldadorRecordsRef = React.useRef<SoldadorManualRecord[] | null>(null);
   const hydratedObrasRef = React.useRef(false);
   const hydratedReportRef = React.useRef(false);
+  const hydratedSoldadoresRef = React.useRef(false);
   const hasUserEditedObrasRef = React.useRef(false);
   const hasUserEditedReportRef = React.useRef(false);
+  const hasUserEditedCustomSoldadoresRef = React.useRef(false);
+  const hasUserEditedRemovedSoldadoresRef = React.useRef(false);
+  const hasUserEditedSoldadorRecordsRef = React.useRef(false);
   const obrasRef = React.useRef(obras);
   obrasRef.current = obras;
   const reportRef = React.useRef(report);
   reportRef.current = report;
+  const customSoldadoresRef = React.useRef(customSoldadores);
+  customSoldadoresRef.current = customSoldadores;
+  const removedSoldadoresRef = React.useRef(removedSoldadores);
+  removedSoldadoresRef.current = removedSoldadores;
+  const soldadorManualRecordsRef = React.useRef(soldadorManualRecords);
+  soldadorManualRecordsRef.current = soldadorManualRecords;
 
   const isReportApproved = report.resultadoEnsayo === 'APROBADO';
   const isReportLocked = isReportApproved && !isApprovedEditUnlocked;
@@ -295,6 +379,24 @@ export default function App() {
     if (lastPersistedReportRef.current === nextReport) return;
     lastPersistedReportRef.current = nextReport;
     void persistReport(nextReport);
+  };
+
+  const saveCustomSoldadoresRedundant = (nextList: SoldadorOption[]) => {
+    if (lastPersistedCustomSoldadoresRef.current === nextList) return;
+    lastPersistedCustomSoldadoresRef.current = nextList;
+    void persistCustomSoldadores(nextList);
+  };
+
+  const saveRemovedSoldadoresRedundant = (nextRemoved: string[]) => {
+    if (lastPersistedRemovedSoldadoresRef.current === nextRemoved) return;
+    lastPersistedRemovedSoldadoresRef.current = nextRemoved;
+    void persistRemovedSoldadores(nextRemoved);
+  };
+
+  const saveSoldadorRecordsRedundant = (nextRecords: SoldadorManualRecord[]) => {
+    if (lastPersistedSoldadorRecordsRef.current === nextRecords) return;
+    lastPersistedSoldadorRecordsRef.current = nextRecords;
+    void persistSoldadorRecords(nextRecords);
   };
 
   useEffect(() => {
@@ -315,24 +417,95 @@ export default function App() {
 
   const handleGoToAllObras = () => {
     setBatchExportTarget(null);
+    setWelderOkNoticeOpen(false);
     setSelectedCaratulaId(null);
     setSelectedObraId(null);
     setIsHojaResumenOpen(false);
     setAppMode('obras');
   };
 
-  // Hydrate persisted obras & report reconciling localStorage vs IndexedDB by latest revision
+  // Hydrate persisted obras, report & soldadores reconciling localStorage vs IndexedDB by latest revision
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [idbObrasRes, idbReportRes] = await Promise.all([
+      const [
+        idbObrasRes,
+        idbReportRes,
+        idbCustomSoldRes,
+        idbRemovedSoldRes,
+        idbSoldRecsRes,
+      ] = await Promise.all([
         loadObrasFromIDBWithMeta(),
         loadReportFromIDBWithMeta(),
+        loadCustomSoldadoresFromIDBWithMeta(),
+        loadRemovedSoldadoresFromIDBWithMeta(),
+        loadSoldadorRecordsFromIDBWithMeta(),
       ]);
       if (cancelled) return;
 
       const lsObrasRes = initialLocalObrasRef.current;
       const lsReportRes = initialLocalReportRef.current;
+      const lsCustomSoldRes = initialLocalCustomSoldadoresRef.current;
+      const lsRemovedSoldRes = initialLocalRemovedSoldadoresRef.current;
+      const lsSoldRecsRes = initialLocalSoldadorRecordsRef.current;
+
+      hydratedSoldadoresRef.current = true;
+      if (hasUserEditedCustomSoldadoresRef.current) {
+        saveCustomSoldadoresRedundant(customSoldadoresRef.current);
+      } else if (Array.isArray(idbCustomSoldRes.soldadores)) {
+        const hasLs = Boolean(lsCustomSoldRes && Array.isArray(lsCustomSoldRes.soldadores));
+        const cmp = hasLs
+          ? compareStorageMeta(lsCustomSoldRes?.meta, idbCustomSoldRes.meta)
+          : -1;
+        if (hasLs && cmp > 0) {
+          saveCustomSoldadoresRedundant(customSoldadoresRef.current);
+        } else if (!hasLs || cmp < 0 || (!lsCustomSoldRes?.meta && !idbCustomSoldRes.meta)) {
+          setCustomSoldadores(idbCustomSoldRes.soldadores);
+          saveCustomSoldadoresRedundant(idbCustomSoldRes.soldadores);
+        } else {
+          lastPersistedCustomSoldadoresRef.current = customSoldadoresRef.current;
+        }
+      } else {
+        saveCustomSoldadoresRedundant(customSoldadoresRef.current);
+      }
+
+      if (hasUserEditedRemovedSoldadoresRef.current) {
+        saveRemovedSoldadoresRedundant(removedSoldadoresRef.current);
+      } else if (Array.isArray(idbRemovedSoldRes.removed)) {
+        const hasLs = Boolean(lsRemovedSoldRes && Array.isArray(lsRemovedSoldRes.removed));
+        const cmp = hasLs
+          ? compareStorageMeta(lsRemovedSoldRes?.meta, idbRemovedSoldRes.meta)
+          : -1;
+        if (hasLs && cmp > 0) {
+          saveRemovedSoldadoresRedundant(removedSoldadoresRef.current);
+        } else if (!hasLs || cmp < 0 || (!lsRemovedSoldRes?.meta && !idbRemovedSoldRes.meta)) {
+          setRemovedSoldadores(idbRemovedSoldRes.removed);
+          saveRemovedSoldadoresRedundant(idbRemovedSoldRes.removed);
+        } else {
+          lastPersistedRemovedSoldadoresRef.current = removedSoldadoresRef.current;
+        }
+      } else {
+        saveRemovedSoldadoresRedundant(removedSoldadoresRef.current);
+      }
+
+      if (hasUserEditedSoldadorRecordsRef.current) {
+        saveSoldadorRecordsRedundant(soldadorManualRecordsRef.current);
+      } else if (Array.isArray(idbSoldRecsRes.records)) {
+        const hasLs = Boolean(lsSoldRecsRes && Array.isArray(lsSoldRecsRes.records));
+        const cmp = hasLs
+          ? compareStorageMeta(lsSoldRecsRes?.meta, idbSoldRecsRes.meta)
+          : -1;
+        if (hasLs && cmp > 0) {
+          saveSoldadorRecordsRedundant(soldadorManualRecordsRef.current);
+        } else if (!hasLs || cmp < 0 || (!lsSoldRecsRes?.meta && !idbSoldRecsRes.meta)) {
+          setSoldadorManualRecords(idbSoldRecsRes.records);
+          saveSoldadorRecordsRedundant(idbSoldRecsRes.records);
+        } else {
+          lastPersistedSoldadorRecordsRef.current = soldadorManualRecordsRef.current;
+        }
+      } else {
+        saveSoldadorRecordsRedundant(soldadorManualRecordsRef.current);
+      }
 
       hydratedObrasRef.current = true;
       let resolvedObras = obrasRef.current;
@@ -393,6 +566,7 @@ export default function App() {
           (!lsReportRes?.meta && !idbReportRes.meta)
         ) {
           resolvedReport = normalizeLoadedReport(idbReportRes.report);
+          skipNextOkNoticeRef.current = true;
           setReport(resolvedReport);
           saveReportRedundant(resolvedReport);
         } else {
@@ -481,6 +655,20 @@ export default function App() {
     };
   }, []);
 
+  // Show editable welder allocation notice card whenever the active report transitions to APROBADO (OK)
+  useEffect(() => {
+    const prev = prevResultadoForNoticeRef.current;
+    const cur = report.resultadoEnsayo;
+    prevResultadoForNoticeRef.current = cur;
+    if (skipNextOkNoticeRef.current) {
+      skipNextOkNoticeRef.current = false;
+      return;
+    }
+    if (prev !== 'APROBADO' && cur === 'APROBADO') {
+      setWelderOkNoticeOpen(true);
+    }
+  }, [report.resultadoEnsayo]);
+
   // Auto-save active report & obras to LocalStorage (sync) + IndexedDB (async serialized) on every change
   useEffect(() => {
     if (!hydratedReportRef.current && !hasUserEditedReportRef.current) return;
@@ -491,6 +679,21 @@ export default function App() {
     if (!hydratedObrasRef.current && !hasUserEditedObrasRef.current) return;
     saveObrasRedundant(obras);
   }, [obras]);
+
+  useEffect(() => {
+    if (!hydratedSoldadoresRef.current && !hasUserEditedCustomSoldadoresRef.current) return;
+    saveCustomSoldadoresRedundant(customSoldadores);
+  }, [customSoldadores]);
+
+  useEffect(() => {
+    if (!hydratedSoldadoresRef.current && !hasUserEditedRemovedSoldadoresRef.current) return;
+    saveRemovedSoldadoresRedundant(removedSoldadores);
+  }, [removedSoldadores]);
+
+  useEffect(() => {
+    if (!hydratedSoldadoresRef.current && !hasUserEditedSoldadorRecordsRef.current) return;
+    saveSoldadorRecordsRedundant(soldadorManualRecords);
+  }, [soldadorManualRecords]);
 
   // Emergency synchronous flush to localStorage (+ async IDB trigger) on unexpected browser/tab closure
   useEffect(() => {
@@ -507,6 +710,27 @@ export default function App() {
           lastPersistedReportRef.current = reportRef.current;
           persistReportToLocalStorageSync(reportRef.current);
           void persistReport(reportRef.current);
+        }
+      }
+      if (hydratedSoldadoresRef.current || hasUserEditedCustomSoldadoresRef.current) {
+        if (lastPersistedCustomSoldadoresRef.current !== customSoldadoresRef.current) {
+          lastPersistedCustomSoldadoresRef.current = customSoldadoresRef.current;
+          persistCustomSoldadoresToLocalStorageSync(customSoldadoresRef.current);
+          void persistCustomSoldadores(customSoldadoresRef.current);
+        }
+      }
+      if (hydratedSoldadoresRef.current || hasUserEditedRemovedSoldadoresRef.current) {
+        if (lastPersistedRemovedSoldadoresRef.current !== removedSoldadoresRef.current) {
+          lastPersistedRemovedSoldadoresRef.current = removedSoldadoresRef.current;
+          persistRemovedSoldadoresToLocalStorageSync(removedSoldadoresRef.current);
+          void persistRemovedSoldadores(removedSoldadoresRef.current);
+        }
+      }
+      if (hydratedSoldadoresRef.current || hasUserEditedSoldadorRecordsRef.current) {
+        if (lastPersistedSoldadorRecordsRef.current !== soldadorManualRecordsRef.current) {
+          lastPersistedSoldadorRecordsRef.current = soldadorManualRecordsRef.current;
+          persistSoldadorRecordsToLocalStorageSync(soldadorManualRecordsRef.current);
+          void persistSoldadorRecords(soldadorManualRecordsRef.current);
         }
       }
     };
@@ -562,7 +786,7 @@ export default function App() {
               nowEvaluated || wasEvaluated || explicitUtChanged
                 ? matchedUt
                 : targetPieza.ensayoNumero,
-            soldadorCuno: report.soldadorCuno || targetPieza.soldadorCuno,
+            soldadorCuno: report.soldadorCuno ?? targetPieza.soldadorCuno,
             lote: report.lote ?? targetPieza.lote,
             fechaReparacion: report.fechaReparacion ?? targetPieza.fechaReparacion,
             reportData: report,
@@ -615,6 +839,38 @@ export default function App() {
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
+  };
+
+  const handleAddCustomSoldador = (option: SoldadorOption) => {
+    hasUserEditedRemovedSoldadoresRef.current = true;
+    setRemovedSoldadores((prev) => {
+      const next = prev.filter((l) => l.toLowerCase() !== option.label.toLowerCase());
+      if (next.length !== prev.length) saveRemovedSoldadoresRedundant(next);
+      return next;
+    });
+    hasUserEditedCustomSoldadoresRef.current = true;
+    setCustomSoldadores((prev) => {
+      if (prev.some((s) => s.label.toLowerCase() === option.label.toLowerCase())) {
+        return prev;
+      }
+      const next = [...prev, option];
+      saveCustomSoldadoresRedundant(next);
+      return next;
+    });
+    showToast(`Soldador agregado al padrón: ${option.label}`);
+  };
+
+  const handleConfirmWelderOkNotice = (
+    updatedPatch: Partial<ReportData>,
+    summaryText: string
+  ) => {
+    hasUserEditedReportRef.current = true;
+    setReport((prev) => ({
+      ...prev,
+      ...updatedPatch,
+    }));
+    setWelderOkNoticeOpen(false);
+    showToast(summaryText);
   };
 
   const updateReport = (updated: Partial<ReportData>) => {
@@ -796,11 +1052,13 @@ export default function App() {
     }
 
     hasUserEditedReportRef.current = true;
+    setWelderOkNoticeOpen(false);
     setIsApprovedEditUnlocked(built.resultadoEnsayo !== 'APROBADO');
     setSelectedObraId(obra.id);
     setSelectedCaratulaId(caratula.id);
     setActivePiezaId(pieza.id);
     setIsHojaResumenOpen(false);
+    skipNextOkNoticeRef.current = true;
     setReport(built);
     handleSetAppMode(targetMode);
     showToast(
@@ -934,6 +1192,9 @@ export default function App() {
       exportedAt: new Date().toISOString(),
       obras,
       activeReport: report,
+      customSoldadores,
+      removedSoldadores,
+      soldadorManualRecords,
     };
     const dateStamp = new Date().toISOString().slice(0, 10);
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
@@ -968,6 +1229,9 @@ export default function App() {
       const seedJson = JSON.stringify({
         obras,
         activeReport: report,
+        customSoldadores,
+        removedSoldadores,
+        soldadorManualRecords,
       }).replace(/<\//g, '<\\/');
 
       const seedTag =
@@ -1033,12 +1297,29 @@ export default function App() {
         setSelectedObraId(null);
         setSelectedCaratulaId(null);
         setActivePiezaId(null);
+        setWelderOkNoticeOpen(false);
         setIsApprovedEditUnlocked(false);
         if (parsed.activeReport) {
           const normalized = ensureCorrelativeFallas(parsed.activeReport);
           hasUserEditedReportRef.current = true;
+          skipNextOkNoticeRef.current = true;
           setReport(normalized);
           saveReportRedundant(normalized);
+        }
+        if (Array.isArray(parsed.customSoldadores)) {
+          hasUserEditedCustomSoldadoresRef.current = true;
+          setCustomSoldadores(parsed.customSoldadores);
+          saveCustomSoldadoresRedundant(parsed.customSoldadores);
+        }
+        if (Array.isArray(parsed.removedSoldadores)) {
+          hasUserEditedRemovedSoldadoresRef.current = true;
+          setRemovedSoldadores(parsed.removedSoldadores);
+          saveRemovedSoldadoresRedundant(parsed.removedSoldadores);
+        }
+        if (Array.isArray(parsed.soldadorManualRecords)) {
+          hasUserEditedSoldadorRecordsRef.current = true;
+          setSoldadorManualRecords(parsed.soldadorManualRecords);
+          saveSoldadorRecordsRedundant(parsed.soldadorManualRecords);
         }
         handleSetAppMode('obras');
         showToast(
@@ -1055,6 +1336,7 @@ export default function App() {
         setSelectedObraId(null);
         setSelectedCaratulaId(null);
         setActivePiezaId(null);
+        setWelderOkNoticeOpen(false);
         handleSetAppMode('obras');
         showToast(`Respaldo restaurado: ${parsed.length} obras`);
         return;
@@ -1062,6 +1344,8 @@ export default function App() {
       if (parsed && typeof parsed === 'object' && 'identificacionPieza' in parsed) {
         const normalized = ensureCorrelativeFallas(parsed as ReportData);
         hasUserEditedReportRef.current = true;
+        setWelderOkNoticeOpen(false);
+        skipNextOkNoticeRef.current = true;
         setReport(normalized);
         saveReportRedundant(normalized);
         handleSetAppMode('cards');
@@ -1091,7 +1375,9 @@ export default function App() {
   const handleImportJson = (importedData: ReportData) => {
     const normalized = ensureCorrelativeFallas(importedData);
     hasUserEditedReportRef.current = true;
+    setWelderOkNoticeOpen(false);
     setIsApprovedEditUnlocked(normalized.resultadoEnsayo !== 'APROBADO');
+    skipNextOkNoticeRef.current = true;
     setReport(normalized);
     handleSetAppMode('cards');
     showToast('Reporte importado correctamente');
@@ -1195,7 +1481,7 @@ export default function App() {
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl mx-auto w-full p-4 md:p-6 print:p-0 print:m-0 print:max-w-none print:w-full print:block flex flex-col items-center">
         {/* Active Report Navigation, Sub-mode Switcher & Continuous Piece Flow Bar */}
-        {appMode !== 'obras' && (() => {
+        {appMode !== 'obras' && appMode !== 'soldadores' && (() => {
           const prevPieza =
             activePiezaCtx && activePiezaCtx.ctxPiezaIndex > 0
               ? activePiezaCtx.ctxCaratula.piezas[activePiezaCtx.ctxPiezaIndex - 1]
@@ -1424,6 +1710,54 @@ export default function App() {
               onExportApprovedPdf={handleExportApprovedPdf}
               onNotify={showToast}
               onHojaPreviewChange={setIsHojaResumenOpen}
+              customSoldadores={customSoldadores}
+              removedSoldadores={removedSoldadores}
+            />
+          </div>
+        )}
+
+        {/* MODE 0.5: SOLDADORES */}
+        {appMode === 'soldadores' && (
+          <div className="w-full animate-in fade-in duration-150">
+            <SoldadoresWorkspace
+              obras={obras}
+              onChangeObras={(updated) => {
+                hasUserEditedObrasRef.current = true;
+                setObras(updated);
+                saveObrasRedundant(updated);
+                if (activePiezaId) {
+                  for (const o of updated) {
+                    for (const c of o.caratulas) {
+                      const found = c.piezas.find((p) => p.id === activePiezaId);
+                      if (found?.reportData && found.reportData !== reportRef.current) {
+                        lastLoadedReportRef.current = found.reportData;
+                        skipNextOkNoticeRef.current = true;
+                        setReport(found.reportData);
+                      }
+                    }
+                  }
+                }
+              }}
+              customSoldadores={customSoldadores}
+              onChangeCustomSoldadores={(updated) => {
+                hasUserEditedCustomSoldadoresRef.current = true;
+                setCustomSoldadores(updated);
+                saveCustomSoldadoresRedundant(updated);
+              }}
+              removedSoldadores={removedSoldadores}
+              onChangeRemovedSoldadores={(updated) => {
+                hasUserEditedRemovedSoldadoresRef.current = true;
+                setRemovedSoldadores(updated);
+                saveRemovedSoldadoresRedundant(updated);
+              }}
+              manualRecords={soldadorManualRecords}
+              onChangeManualRecords={(updated) => {
+                hasUserEditedSoldadorRecordsRef.current = true;
+                setSoldadorManualRecords(updated);
+                saveSoldadorRecordsRedundant(updated);
+              }}
+              onOpenPieza={handleOpenPieza}
+              onNotify={showToast}
             />
           </div>
         )}
@@ -1513,6 +1847,9 @@ export default function App() {
               onGoToPreview={() => handleSetAppMode('preview')}
               onPrint={handlePrint}
               isLocked={isReportLocked}
+              customSoldadores={customSoldadores}
+              removedSoldadores={removedSoldadores}
+              onAddCustomSoldador={handleAddCustomSoldador}
             />
           </div>
         )}
@@ -1590,6 +1927,8 @@ export default function App() {
                     onChange={updateReport}
                     onEditSignature={() => setIsSignatureModalOpen(true)}
                     isLocked={isReportLocked}
+                    customSoldadores={customSoldadores}
+                    removedSoldadores={removedSoldadores}
                   />
                 </div>
               )}
@@ -1620,6 +1959,9 @@ export default function App() {
                 onGoToPreview={() => handleSetAppMode('preview')}
                 onPrint={handlePrint}
                 isLocked={isReportLocked}
+                customSoldadores={customSoldadores}
+                removedSoldadores={removedSoldadores}
+                onAddCustomSoldador={handleAddCustomSoldador}
               />
             </div>
 
@@ -1666,6 +2008,8 @@ export default function App() {
                     onChange={updateReport}
                     onEditSignature={() => setIsSignatureModalOpen(true)}
                     isLocked={isReportLocked}
+                    customSoldadores={customSoldadores}
+                    removedSoldadores={removedSoldadores}
                   />
                 )}
                 {(activeView === 'both' || activeView === 'page2') && (
@@ -1682,7 +2026,7 @@ export default function App() {
         )}
 
         {/* ALWAYS PRESENT FOR PRINTING: Hidden in screen if not in Preview mode, active during print */}
-        {appMode !== 'preview' && !(appMode === 'obras' && isHojaResumenOpen) && (
+        {appMode !== 'preview' && appMode !== 'soldadores' && !(appMode === 'obras' && isHojaResumenOpen) && (
           <div className="hidden print:block w-full">
             <div className="print-page-break w-full">
               <ReportPage1
@@ -1690,6 +2034,8 @@ export default function App() {
                 onChange={updateReport}
                 onEditSignature={() => setIsSignatureModalOpen(true)}
                 isPrintMode={true}
+                customSoldadores={customSoldadores}
+                removedSoldadores={removedSoldadores}
               />
             </div>
             <div className="w-full">
@@ -1713,6 +2059,16 @@ export default function App() {
         certificacion={report.responsableCertificacion}
         signatureImage={report.responsableFirma}
         onSave={handleSaveSignature}
+      />
+
+      {/* Welder Assignment Notice Card Modal on Report OK */}
+      <WelderOkNoticeModal
+        isOpen={welderOkNoticeOpen}
+        report={report}
+        allSoldadorOptions={getActiveSoldadoresRoster(customSoldadores, removedSoldadores)}
+        onConfirm={handleConfirmWelderOkNotice}
+        onClose={() => setWelderOkNoticeOpen(false)}
+        onAddCustomSoldador={handleAddCustomSoldador}
       />
 
       {/* Reference PDF Comparison Modal */}

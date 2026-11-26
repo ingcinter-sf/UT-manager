@@ -1,4 +1,4 @@
-import { ObraItem, ReportData } from './types';
+import { ObraItem, ReportData, SoldadorManualRecord, SoldadorOption } from './types';
 
 const DB_NAME = 'cinter_end_ut_db';
 const DB_VERSION = 1;
@@ -8,12 +8,24 @@ const KEY_OBRAS_BACKUP = 'obras_backup';
 const KEY_OBRAS_META = 'obras_meta';
 const KEY_REPORT = 'active_report';
 const KEY_REPORT_META = 'active_report_meta';
+const KEY_SOLDADORES_CUSTOM = 'soldadores_custom';
+const KEY_SOLDADORES_CUSTOM_META = 'soldadores_custom_meta';
+const KEY_SOLDADORES_REMOVED = 'soldadores_removed';
+const KEY_SOLDADORES_REMOVED_META = 'soldadores_removed_meta';
+const KEY_SOLDADOR_RECORDS = 'soldador_manual_records';
+const KEY_SOLDADOR_RECORDS_META = 'soldador_manual_records_meta';
 
 export const REPORT_STORAGE_KEY = 'cinter_end_ultrasonido_report_v3';
 export const REPORT_META_STORAGE_KEY = 'cinter_end_ultrasonido_report_meta_v1';
 export const OBRAS_STORAGE_KEY = 'cinter_end_ultrasonido_obras_v1';
 export const OBRAS_BACKUP_STORAGE_KEY = 'cinter_end_ultrasonido_obras_backup_v1';
 export const OBRAS_META_STORAGE_KEY = 'cinter_end_ultrasonido_obras_meta_v1';
+export const SOLDADORES_CUSTOM_STORAGE_KEY = 'cinter_end_ultrasonido_soldadores_custom_v1';
+export const SOLDADORES_CUSTOM_META_STORAGE_KEY = 'cinter_end_ultrasonido_soldadores_custom_meta_v1';
+export const SOLDADORES_REMOVED_STORAGE_KEY = 'cinter_end_ultrasonido_soldadores_removed_v1';
+export const SOLDADORES_REMOVED_META_STORAGE_KEY = 'cinter_end_ultrasonido_soldadores_removed_meta_v1';
+export const SOLDADOR_RECORDS_STORAGE_KEY = 'cinter_end_ultrasonido_soldador_records_v1';
+export const SOLDADOR_RECORDS_META_STORAGE_KEY = 'cinter_end_ultrasonido_soldador_records_meta_v1';
 
 const COMPACT_IMG_PREFIX = '__CINTER_COMPACT_IMG__:';
 const MAX_INLINE_DATAURL_LEN = 16 * 1024;
@@ -427,4 +439,173 @@ export const persistReport = async (report: ReportData): Promise<boolean> => {
   ]);
   return lsOk || idbOk;
 };
+
+export const loadCustomSoldadoresFromLocalStorage = (): {
+  soldadores: SoldadorOption[] | null;
+  meta: StorageMeta | null;
+} => {
+  const meta = safeReadLocalJson<StorageMeta>(SOLDADORES_CUSTOM_META_STORAGE_KEY);
+  observeStorageMeta(meta);
+  const soldadores = safeReadLocalJson<SoldadorOption[]>(SOLDADORES_CUSTOM_STORAGE_KEY);
+  return {
+    soldadores: Array.isArray(soldadores) ? soldadores : null,
+    meta,
+  };
+};
+
+export const loadCustomSoldadoresFromIDBWithMeta = async (): Promise<{
+  soldadores: SoldadorOption[] | null;
+  meta: StorageMeta | null;
+}> => {
+  const [soldadores, meta] = await Promise.all([
+    idbGet<SoldadorOption[]>(KEY_SOLDADORES_CUSTOM),
+    idbGet<StorageMeta>(KEY_SOLDADORES_CUSTOM_META),
+  ]);
+  observeStorageMeta(meta);
+  return {
+    soldadores: Array.isArray(soldadores) ? soldadores : null,
+    meta,
+  };
+};
+
+export const persistCustomSoldadoresToLocalStorageSync = (
+  soldadores: SoldadorOption[],
+  providedMeta?: StorageMeta
+): { ok: boolean; meta: StorageMeta } => {
+  const meta = providedMeta || nextStorageMeta();
+  if (typeof localStorage === 'undefined') {
+    return { ok: false, meta };
+  }
+  try {
+    localStorage.setItem(SOLDADORES_CUSTOM_STORAGE_KEY, JSON.stringify(soldadores));
+    localStorage.setItem(SOLDADORES_CUSTOM_META_STORAGE_KEY, JSON.stringify(meta));
+    return { ok: true, meta };
+  } catch {
+    return { ok: false, meta };
+  }
+};
+
+export const persistCustomSoldadores = async (
+  soldadores: SoldadorOption[]
+): Promise<boolean> => {
+  const { ok: lsOk, meta } = persistCustomSoldadoresToLocalStorageSync(soldadores);
+  const idbOk = await enqueueIdbBatch([
+    [KEY_SOLDADORES_CUSTOM, soldadores],
+    [KEY_SOLDADORES_CUSTOM_META, meta],
+  ]);
+  return lsOk || idbOk;
+};
+
+export const loadRemovedSoldadoresFromLocalStorage = (): {
+  removed: string[] | null;
+  meta: StorageMeta | null;
+} => {
+  const meta = safeReadLocalJson<StorageMeta>(SOLDADORES_REMOVED_META_STORAGE_KEY);
+  observeStorageMeta(meta);
+  const removed = safeReadLocalJson<string[]>(SOLDADORES_REMOVED_STORAGE_KEY);
+  return {
+    removed: Array.isArray(removed) ? removed : null,
+    meta,
+  };
+};
+
+export const loadRemovedSoldadoresFromIDBWithMeta = async (): Promise<{
+  removed: string[] | null;
+  meta: StorageMeta | null;
+}> => {
+  const [removed, meta] = await Promise.all([
+    idbGet<string[]>(KEY_SOLDADORES_REMOVED),
+    idbGet<StorageMeta>(KEY_SOLDADORES_REMOVED_META),
+  ]);
+  observeStorageMeta(meta);
+  return {
+    removed: Array.isArray(removed) ? removed : null,
+    meta,
+  };
+};
+
+export const persistRemovedSoldadoresToLocalStorageSync = (
+  removed: string[],
+  providedMeta?: StorageMeta
+): { ok: boolean; meta: StorageMeta } => {
+  const meta = providedMeta || nextStorageMeta();
+  if (typeof localStorage === 'undefined') {
+    return { ok: false, meta };
+  }
+  try {
+    localStorage.setItem(SOLDADORES_REMOVED_STORAGE_KEY, JSON.stringify(removed));
+    localStorage.setItem(SOLDADORES_REMOVED_META_STORAGE_KEY, JSON.stringify(meta));
+    return { ok: true, meta };
+  } catch {
+    return { ok: false, meta };
+  }
+};
+
+export const persistRemovedSoldadores = async (
+  removed: string[]
+): Promise<boolean> => {
+  const { ok: lsOk, meta } = persistRemovedSoldadoresToLocalStorageSync(removed);
+  const idbOk = await enqueueIdbBatch([
+    [KEY_SOLDADORES_REMOVED, removed],
+    [KEY_SOLDADORES_REMOVED_META, meta],
+  ]);
+  return lsOk || idbOk;
+};
+
+export const loadSoldadorRecordsFromLocalStorage = (): {
+  records: SoldadorManualRecord[] | null;
+  meta: StorageMeta | null;
+} => {
+  const meta = safeReadLocalJson<StorageMeta>(SOLDADOR_RECORDS_META_STORAGE_KEY);
+  observeStorageMeta(meta);
+  const records = safeReadLocalJson<SoldadorManualRecord[]>(SOLDADOR_RECORDS_STORAGE_KEY);
+  return {
+    records: Array.isArray(records) ? records : null,
+    meta,
+  };
+};
+
+export const loadSoldadorRecordsFromIDBWithMeta = async (): Promise<{
+  records: SoldadorManualRecord[] | null;
+  meta: StorageMeta | null;
+}> => {
+  const [records, meta] = await Promise.all([
+    idbGet<SoldadorManualRecord[]>(KEY_SOLDADOR_RECORDS),
+    idbGet<StorageMeta>(KEY_SOLDADOR_RECORDS_META),
+  ]);
+  observeStorageMeta(meta);
+  return {
+    records: Array.isArray(records) ? records : null,
+    meta,
+  };
+};
+
+export const persistSoldadorRecordsToLocalStorageSync = (
+  records: SoldadorManualRecord[],
+  providedMeta?: StorageMeta
+): { ok: boolean; meta: StorageMeta } => {
+  const meta = providedMeta || nextStorageMeta();
+  if (typeof localStorage === 'undefined') {
+    return { ok: false, meta };
+  }
+  try {
+    localStorage.setItem(SOLDADOR_RECORDS_STORAGE_KEY, JSON.stringify(records));
+    localStorage.setItem(SOLDADOR_RECORDS_META_STORAGE_KEY, JSON.stringify(meta));
+    return { ok: true, meta };
+  } catch {
+    return { ok: false, meta };
+  }
+};
+
+export const persistSoldadorRecords = async (
+  records: SoldadorManualRecord[]
+): Promise<boolean> => {
+  const { ok: lsOk, meta } = persistSoldadorRecordsToLocalStorageSync(records);
+  const idbOk = await enqueueIdbBatch([
+    [KEY_SOLDADOR_RECORDS, records],
+    [KEY_SOLDADOR_RECORDS_META, meta],
+  ]);
+  return lsOk || idbOk;
+};
+
 

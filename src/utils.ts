@@ -10,7 +10,10 @@ import {
   ObraItem,
   PiezaItem,
   ReportData,
+  SoldadorManualRecord,
+  SoldadorOption,
 } from './types';
+export type { SoldadorOption } from './types';
 
 /**
  * Utility functions for CINTER Ultrasonic Inspection Report
@@ -556,11 +559,12 @@ export const ESPESOR_RANGO_OPTIONS: ThicknessRangeOption[] = [
   { thickness: '38.1', inches: '1-1/2"', label: '38.1 mm (1-1/2")', range: '0 - 300' },
 ];
 
-export interface SoldadorOption {
-  nombre: string;
-  cuno: string;
-  label: string;
-}
+export const createSoldadorOption = (nombre: string, cuno: string): SoldadorOption => {
+  const cleanNombre = nombre.trim();
+  const cleanCuno = cuno.trim();
+  const label = cleanCuno ? `${cleanNombre} (${cleanCuno})` : cleanNombre;
+  return { nombre: cleanNombre, cuno: cleanCuno, label };
+};
 
 export const SOLDADORES_CALIFICADOS: SoldadorOption[] = [
   { nombre: 'Arce Daniel', cuno: '10', label: 'Arce Daniel (10)' },
@@ -591,6 +595,25 @@ export const SOLDADORES_CALIFICADOS: SoldadorOption[] = [
   { nombre: 'Ardiles Mauro', cuno: '153', label: 'Ardiles Mauro (153)' },
   { nombre: 'Ceballos Maximiliano', cuno: '160', label: 'Ceballos Maximiliano (160)' },
 ];
+
+export const getActiveSoldadoresRoster = (
+  customSoldadores: SoldadorOption[] = [],
+  removedSoldadores: string[] = []
+): SoldadorOption[] => {
+  const removedSet = new Set(removedSoldadores.map((s) => s.trim()));
+  const map = new Map<string, SoldadorOption>();
+  for (const s of SOLDADORES_CALIFICADOS) {
+    if (!removedSet.has(s.label)) {
+      map.set(s.label, s);
+    }
+  }
+  for (const s of customSoldadores) {
+    if (!removedSet.has(s.label)) {
+      map.set(s.label, s);
+    }
+  }
+  return Array.from(map.values());
+};
 
 export const formatSingleRange = (raw: string): string => {
   const trimmed = (raw || '').trim();
@@ -746,6 +769,11 @@ export const buildReportForPieza = (
 ): ReportData => {
   if (pieza.reportData) {
     const resolvedEmpalme = pieza.reportData.empalmeATope ?? caratula.empalmeATope;
+    const resolvedSoldadores = getReportSoldadores(pieza.reportData);
+    const resolvedSoldadorStr =
+      resolvedSoldadores.length > 0
+        ? formatSoldadoresLabel(resolvedSoldadores)
+        : pieza.reportData.soldadorCuno || pieza.soldadorCuno || '';
     return {
       ...pieza.reportData,
       obra: obra.nombre,
@@ -753,6 +781,11 @@ export const buildReportForPieza = (
       identificacionPieza: pieza.identificacion,
       descripcionPieza: pieza.descripcion || pieza.reportData.descripcionPieza,
       ensayoNumero: pieza.ensayoNumero || pieza.reportData.ensayoNumero,
+      soldadorCuno: resolvedSoldadorStr,
+      soldadoresInvolucrados:
+        resolvedSoldadores.length > 0
+          ? resolvedSoldadores
+          : parseSoldadoresFromString(resolvedSoldadorStr),
       lote: pieza.reportData.lote ?? pieza.lote ?? '',
       fechaReparacion: pieza.reportData.fechaReparacion ?? pieza.fechaReparacion ?? '',
       croquisPiezaTipo: normalizeCroquisPiezaTipo(
@@ -763,6 +796,7 @@ export const buildReportForPieza = (
     };
   }
 
+  const initialSoldadores = parseSoldadoresFromString(pieza.soldadorCuno);
   return {
     ...baseBlankReport,
     obra: obra.nombre,
@@ -770,7 +804,11 @@ export const buildReportForPieza = (
     identificacionPieza: pieza.identificacion,
     descripcionPieza: pieza.descripcion || caratula.titulo,
     ensayoNumero: pieza.ensayoNumero,
-    soldadorCuno: pieza.soldadorCuno || '',
+    soldadorCuno:
+      initialSoldadores.length > 0
+        ? formatSoldadoresLabel(initialSoldadores)
+        : pieza.soldadorCuno || '',
+    soldadoresInvolucrados: initialSoldadores,
     lote: pieza.lote || '',
     fechaReparacion: pieza.fechaReparacion || '',
     cordonesSoldaduraPC: caratula.cordonesSoldaduraPC,
@@ -5053,6 +5091,402 @@ export const mergeParsedObraStructure = (
     hojasResumen: mergedHojas,
   };
 };
+
+// ================= SOLDADORES TRACKING & UNIT COMPUTATION =================
+
+export const parseSoldadoresFromString = (raw?: string): string[] => {
+  const cleaned = (raw || '').trim();
+  if (!cleaned) return [];
+  const parts = cleaned
+    .split(/\s*(?:\/|,|;|\+)\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return Array.from(new Set(parts));
+};
+
+export const formatSoldadoresLabel = (list: string[]): string => {
+  const unique = Array.from(
+    new Set(list.map((s) => s.trim()).filter(Boolean))
+  );
+  return unique.join(' / ');
+};
+
+export const getReportSoldadores = (
+  data: Pick<ReportData, 'soldadorCuno' | 'soldadoresInvolucrados'>
+): string[] => {
+  if (Array.isArray(data.soldadoresInvolucrados)) {
+    const cleaned = Array.from(
+      new Set(data.soldadoresInvolucrados.map((s) => s.trim()).filter(Boolean))
+    );
+    if (cleaned.length > 0) return cleaned;
+  }
+  return parseSoldadoresFromString(data.soldadorCuno);
+};
+
+export const extractSoldadorCuno = (label: string): string => {
+  const match = (label || '').match(/\(([^)]+)\)\s*$/);
+  return match ? match[1].trim() : '';
+};
+
+export const extractSoldadorDisplayName = (label: string): string => {
+  return (label || '').replace(/\s*\([^)]+\)\s*$/, '').trim() || label;
+};
+
+export const roundWeldUnits = (val: number): number => {
+  if (!isFinite(val)) return 0;
+  return Math.round(val * 100) / 100;
+};
+
+export const formatWeldUnits = (val: number): string => {
+  const rounded = roundWeldUnits(val);
+  if (Number.isInteger(rounded)) return String(rounded);
+  return rounded.toFixed(2).replace(/\.?0+$/, '');
+};
+
+export const parseSumatoriaLongMm = (raw?: string): number => {
+  const cleaned = (raw || '')
+    .replace(/mm/gi, '')
+    .replace(/,/g, '.')
+    .replace(/[^0-9.]/g, '')
+    .trim();
+  if (!cleaned) return 0;
+  const num = parseFloat(cleaned);
+  return isFinite(num) && num > 0 ? num : 0;
+};
+
+/**
+ * Por cada 300 mm evaluados se computa 1 unidad de soldadura.
+ * Si es > 0 y < 300 mm, igualmente se toma como 1 unidad (ceil(L / 300)).
+ */
+export const computeTotalUnidadesSoldadura = (longitudMm: number): number => {
+  if (!isFinite(longitudMm) || longitudMm <= 0) return 0;
+  return Math.max(1, Math.ceil(longitudMm / 300));
+};
+
+export const isReportCompletedForSoldadores = (report?: ReportData | null): boolean => {
+  if (!report) return false;
+  return Boolean(report.resultadoEnsayo);
+};
+
+export const getReportDefectRows = (
+  report: ReportData
+): Array<{ index: number; row: EnsayoRow }> => {
+  if (!Array.isArray(report.tablaRegistro)) return [];
+  const rows: Array<{ index: number; row: EnsayoRow }> = [];
+  report.tablaRegistro.forEach((row, index) => {
+    if (hasEnsayoRowData(row)) {
+      rows.push({ index, row });
+    }
+  });
+  return rows;
+};
+
+export const getReportEffectiveDate = (report?: ReportData): string => {
+  if (!report) return '';
+  const explicit = (report.fechaEvaluacion || report.fechaAprobacion || '').trim();
+  if (explicit) return explicit;
+  return new Date().toLocaleDateString('es-AR', {
+    year: '2-digit',
+    month: '2-digit',
+    day: '2-digit',
+  });
+};
+
+export const parseDateToIso = (raw?: string): string => {
+  const s = (raw || '').trim();
+  if (!s) return '';
+  const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  const dmyMatch = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})$/);
+  if (dmyMatch) {
+    const day = dmyMatch[1].padStart(2, '0');
+    const month = dmyMatch[2].padStart(2, '0');
+    const year = dmyMatch[3].length === 2 ? `20${dmyMatch[3]}` : dmyMatch[3];
+    return `${year}-${month}-${day}`;
+  }
+  return '';
+};
+
+export const formatIsoToShortDate = (iso?: string): string => {
+  const m = (iso || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return iso || '';
+  return `${m[3]}/${m[2]}/${m[1].slice(2)}`;
+};
+
+export interface CalculatedWelderAllocation {
+  soldadorLabel: string;
+  fecha: string;
+  longitudAsignadaMm: number;
+  shareUnidades: number;
+  assignedErrors: number;
+  aprobadasAuto: number;
+  rechazadasAuto: number;
+  aprobadas: number;
+  rechazadas: number;
+  isEdited: boolean;
+  notas?: string;
+}
+
+export interface ReportSoldadoresBreakdown {
+  isCompleted: boolean;
+  longitudMm: number;
+  totalUnidades: number;
+  involvedWelders: string[];
+  defectRows: Array<{ index: number; row: EnsayoRow }>;
+  unassignedDefectIndices: number[];
+  implicitRejectionUnassigned: boolean;
+  defaultDate: string;
+  allocations: CalculatedWelderAllocation[];
+}
+
+export const computeSoldadoresBreakdownForReport = (
+  report: ReportData
+): ReportSoldadoresBreakdown => {
+  const isCompleted = isReportCompletedForSoldadores(report);
+  const longitudMm = parseSumatoriaLongMm(report.sumatoriaLongitudSoldadura);
+  const totalUnidades = computeTotalUnidadesSoldadura(longitudMm);
+  const involvedWelders = getReportSoldadores(report);
+  const defectRows = getReportDefectRows(report);
+  const defaultDate = getReportEffectiveDate(report);
+
+  const errorCounts = new Map<string, number>();
+  for (const w of involvedWelders) errorCounts.set(w, 0);
+
+  const unassignedDefectIndices: number[] = [];
+  let implicitRejectionUnassigned = false;
+
+  if (defectRows.length > 0) {
+    for (const { index, row } of defectRows) {
+      const assigned = (row.soldadorCuno || '').trim();
+      if (assigned && involvedWelders.includes(assigned)) {
+        errorCounts.set(assigned, (errorCounts.get(assigned) || 0) + 1);
+      } else if (involvedWelders.length === 1) {
+        const sole = involvedWelders[0];
+        errorCounts.set(sole, (errorCounts.get(sole) || 0) + 1);
+      } else {
+        unassignedDefectIndices.push(index);
+      }
+    }
+  } else if (report.resultadoEnsayo === 'RECHAZADO') {
+    if (involvedWelders.length === 1) {
+      const sole = involvedWelders[0];
+      errorCounts.set(sole, 1);
+    } else if (involvedWelders.length > 1) {
+      implicitRejectionUnassigned = true;
+    }
+  }
+
+  const count = involvedWelders.length;
+  const shareUnidades = count > 0 ? roundWeldUnits(totalUnidades / count) : 0;
+  const longitudAsignadaMm = count > 0 ? roundWeldUnits(longitudMm / count) : 0;
+  const overrides = report.soldadoresUnidadesEditadas || {};
+
+  const allocations: CalculatedWelderAllocation[] = involvedWelders.map((welder) => {
+    const assignedErrors = errorCounts.get(welder) || 0;
+    const rechazadasAuto = assignedErrors;
+    const aprobadasAuto = Math.max(0, roundWeldUnits(shareUnidades - rechazadasAuto));
+    const override = overrides[welder];
+    const isEdited = Boolean(override);
+
+    return {
+      soldadorLabel: welder,
+      fecha: (override?.fecha || defaultDate).trim() || defaultDate,
+      longitudAsignadaMm,
+      shareUnidades,
+      assignedErrors,
+      aprobadasAuto,
+      rechazadasAuto,
+      aprobadas:
+        override && typeof override.aprobadas === 'number' && isFinite(override.aprobadas)
+          ? Math.max(0, roundWeldUnits(override.aprobadas))
+          : aprobadasAuto,
+      rechazadas:
+        override && typeof override.rechazadas === 'number' && isFinite(override.rechazadas)
+          ? Math.max(0, roundWeldUnits(override.rechazadas))
+          : rechazadasAuto,
+      isEdited,
+      notas: override?.notas,
+    };
+  });
+
+  return {
+    isCompleted,
+    longitudMm,
+    totalUnidades,
+    involvedWelders,
+    defectRows,
+    unassignedDefectIndices,
+    implicitRejectionUnassigned,
+    defaultDate,
+    allocations,
+  };
+};
+
+export interface SoldadorLedgerEntry {
+  key: string;
+  source: 'report' | 'manual';
+  soldadorLabel: string;
+  cuno: string;
+  nombre: string;
+  fecha: string;
+  fechaIso: string;
+  obraId?: string;
+  obraNombre: string;
+  caratulaId?: string;
+  caratulaLetra?: string;
+  piezaId?: string;
+  identificacionPieza: string;
+  ensayoNumero: string;
+  dictamen?: ReportData['resultadoEnsayo'];
+  longitudTotalPiezaMm: number;
+  longitudAsignadaMm: number;
+  totalUnidadesPieza: number;
+  welderCountInPieza: number;
+  assignedErrors: number;
+  aprobadas: number;
+  rechazadas: number;
+  isEdited: boolean;
+  isLockedReport: boolean;
+  hasUnassignedErrors: boolean;
+  notas?: string;
+  manualRecord?: SoldadorManualRecord;
+  piezaRef?: PiezaItem;
+  caratulaRef?: CaratulaConfig;
+  obraRef?: ObraItem;
+}
+
+export const buildSoldadoresLedgerEntries = (
+  obras: ObraItem[],
+  manualRecords: SoldadorManualRecord[]
+): SoldadorLedgerEntry[] => {
+  const entries: SoldadorLedgerEntry[] = [];
+
+  for (const obra of obras) {
+    for (const car of obra.caratulas) {
+      for (const pieza of car.piezas) {
+        const rd = pieza.reportData;
+        if (!rd || !isReportCompletedForSoldadores(rd)) continue;
+
+        const breakdown = computeSoldadoresBreakdownForReport(rd);
+        const hasUnassignedErrors =
+          breakdown.unassignedDefectIndices.length > 0 || breakdown.implicitRejectionUnassigned;
+        const isLockedReport = isPiezaLocked(pieza);
+
+        for (const alloc of breakdown.allocations) {
+          entries.push({
+            key: `rep:${obra.id}:${car.id}:${pieza.id}:${alloc.soldadorLabel}`,
+            source: 'report',
+            soldadorLabel: alloc.soldadorLabel,
+            cuno: extractSoldadorCuno(alloc.soldadorLabel),
+            nombre: extractSoldadorDisplayName(alloc.soldadorLabel),
+            fecha: alloc.fecha,
+            fechaIso: parseDateToIso(alloc.fecha),
+            obraId: obra.id,
+            obraNombre: obra.nombre,
+            caratulaId: car.id,
+            caratulaLetra: car.letra,
+            piezaId: pieza.id,
+            identificacionPieza: pieza.identificacion,
+            ensayoNumero: rd.ensayoNumero || pieza.ensayoNumero || '',
+            dictamen: rd.resultadoEnsayo,
+            longitudTotalPiezaMm: breakdown.longitudMm,
+            longitudAsignadaMm: alloc.longitudAsignadaMm,
+            totalUnidadesPieza: breakdown.totalUnidades,
+            welderCountInPieza: breakdown.involvedWelders.length,
+            assignedErrors: alloc.assignedErrors,
+            aprobadas: alloc.aprobadas,
+            rechazadas: alloc.rechazadas,
+            isEdited: alloc.isEdited,
+            isLockedReport,
+            hasUnassignedErrors,
+            notas: alloc.notas,
+            piezaRef: pieza,
+            caratulaRef: car,
+            obraRef: obra,
+          });
+        }
+      }
+    }
+  }
+
+  for (const mr of manualRecords) {
+    entries.push({
+      key: `man:${mr.id}`,
+      source: 'manual',
+      soldadorLabel: mr.soldadorLabel,
+      cuno: extractSoldadorCuno(mr.soldadorLabel),
+      nombre: extractSoldadorDisplayName(mr.soldadorLabel),
+      fecha: mr.fecha,
+      fechaIso: parseDateToIso(mr.fecha),
+      obraNombre: mr.obraNombre || '-',
+      caratulaLetra: mr.caratulaLetra,
+      identificacionPieza: mr.identificacionPieza || '-',
+      ensayoNumero: mr.ensayoNumero || '',
+      longitudTotalPiezaMm: mr.longitudEvaluadaMm || 0,
+      longitudAsignadaMm: mr.longitudEvaluadaMm || 0,
+      totalUnidadesPieza: computeTotalUnidadesSoldadura(mr.longitudEvaluadaMm || 0),
+      welderCountInPieza: 1,
+      assignedErrors: mr.rechazadas,
+      aprobadas: roundWeldUnits(mr.aprobadas),
+      rechazadas: roundWeldUnits(mr.rechazadas),
+      isEdited: true,
+      isLockedReport: false,
+      hasUnassignedErrors: false,
+      notas: mr.notas,
+      manualRecord: mr,
+    });
+  }
+
+  entries.sort((a, b) => {
+    if (a.fechaIso !== b.fechaIso) {
+      if (!a.fechaIso) return 1;
+      if (!b.fechaIso) return -1;
+      return b.fechaIso.localeCompare(a.fechaIso);
+    }
+    return a.soldadorLabel.localeCompare(b.soldadorLabel);
+  });
+
+  return entries;
+};
+
+export const formatWelderAssignmentNotice = (
+  allocations: Array<{
+    soldadorLabel: string;
+    aprobadas: number;
+    rechazadas: number;
+  }>
+): string => {
+  if (!allocations || allocations.length === 0) {
+    return 'No hay soldadores seleccionados en este informe.';
+  }
+
+  const parts = allocations.map((a) => {
+    const cuno = extractSoldadorCuno(a.soldadorLabel);
+    const nombre = extractSoldadorDisplayName(a.soldadorLabel);
+    const targetLabel = cuno ? `cuño ${cuno} (${nombre})` : nombre;
+    const aprobStr = formatWeldUnits(a.aprobadas);
+    const aprobUnitWord = a.aprobadas === 1 ? 'unidad de sold.' : 'unidades de sold.';
+
+    if (a.rechazadas > 0) {
+      const rechStr = formatWeldUnits(a.rechazadas);
+      return `${aprobStr} aprob. y ${rechStr} rech. a ${targetLabel}`;
+    }
+    return `${aprobStr} ${aprobUnitWord} a ${targetLabel}`;
+  });
+
+  const joined =
+    parts.length === 1
+      ? parts[0]
+      : `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}`;
+
+  const isSingleOneUnit =
+    allocations.length === 1 &&
+    allocations[0].aprobadas === 1 &&
+    allocations[0].rechazadas === 0;
+
+  return `${isSingleOneUnit ? 'Se asignará' : 'Se asignarán'} ${joined}.`;
+};
+
 
 
 

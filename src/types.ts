@@ -7,6 +7,7 @@ export interface EnsayoRow {
   gradoFallas: string;
   confirmada?: boolean;
   reparacionConfirmada?: boolean;
+  soldadorCuno?: string;
 }
 
 export interface ReparacionRow {
@@ -60,6 +61,8 @@ export interface ReportData {
 
   // Soldador
   soldadorCuno: string;
+  soldadoresInvolucrados?: string[];
+  soldadoresUnidadesEditadas?: Record<string, SoldadorUnitOverride>;
   operadorMSRSA: string;
 
   // Ensayo & Pieza
@@ -174,4 +177,32 @@ export interface ObraItem {
   fechaCreacion: string;
   caratulas: CaratulaConfig[];
   hojasResumen?: HojaResumenItem[];
+}
+
+export interface SoldadorOption {
+  nombre: string;
+  cuno: string;
+  label: string;
+}
+
+export interface SoldadorUnitOverride {
+  aprobadas: number;
+  rechazadas: number;
+  fecha?: string;
+  notas?: string;
+}
+
+export interface SoldadorManualRecord {
+  id: string;
+  soldadorLabel: string;
+  fecha: string;
+  obraNombre: string;
+  caratulaLetra?: string;
+  identificacionPieza: string;
+  ensayoNumero?: string;
+  longitudEvaluadaMm: number;
+  aprobadas: number;
+  rechazadas: number;
+  notas?: string;
+  updatedAt: string;
 }
