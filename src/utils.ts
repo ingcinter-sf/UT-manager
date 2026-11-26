@@ -5248,7 +5248,6 @@ export const computeSoldadoresBreakdownForReport = (
 ): ReportSoldadoresBreakdown => {
   const isCompleted = isReportCompletedForSoldadores(report);
   const longitudMm = parseSumatoriaLongMm(report.sumatoriaLongitudSoldadura);
-  const totalUnidades = computeTotalUnidadesSoldadura(longitudMm);
   const involvedWelders = getReportSoldadores(report);
   const defectRows = getReportDefectRows(report);
   const defaultDate = getReportEffectiveDate(report);
@@ -5281,15 +5280,19 @@ export const computeSoldadoresBreakdownForReport = (
   }
 
   const count = involvedWelders.length;
-  const shareUnidades = count > 0 ? roundWeldUnits(totalUnidades / count) : 0;
+  const longitudPorSoldadorExacta = count > 0 ? longitudMm / count : 0;
   const longitudAsignadaMm =
-    count > 0 ? Math.round((longitudMm / count) * 100) / 100 : 0;
+    count > 0 ? Math.round(longitudPorSoldadorExacta * 100) / 100 : 0;
+  const shareUnidades =
+    count > 0 ? computeTotalUnidadesSoldadura(longitudPorSoldadorExacta) : 0;
+  const totalUnidades =
+    count > 0 ? shareUnidades * count : computeTotalUnidadesSoldadura(longitudMm);
   const overrides = report.soldadoresUnidadesEditadas || {};
 
   const allocations: CalculatedWelderAllocation[] = involvedWelders.map((welder) => {
     const assignedErrors = errorCounts.get(welder) || 0;
     const rechazadasAuto = assignedErrors;
-    const aprobadasAuto = Math.max(0, roundWeldUnits(shareUnidades - rechazadasAuto));
+    const aprobadasAuto = Math.max(0, shareUnidades - rechazadasAuto);
     const override = overrides[welder];
     const isEdited = Boolean(override);
 
@@ -5484,12 +5487,10 @@ export const formatWelderAssignmentNotice = (
       ? parts[0]
       : `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}`;
 
-  const isSingleOneUnit =
-    allocations.length === 1 &&
-    allocations[0].aprobadas === 1 &&
-    allocations[0].rechazadas === 0;
+  const startsSingular =
+    allocations[0].aprobadas === 1 && allocations[0].rechazadas === 0;
 
-  return `${isSingleOneUnit ? 'Se asignará' : 'Se asignarán'} ${joined}.`;
+  return `${startsSingular ? 'Se asignará' : 'Se asignarán'} ${joined}.`;
 };
 
 

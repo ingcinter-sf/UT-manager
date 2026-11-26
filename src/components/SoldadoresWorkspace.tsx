@@ -1716,10 +1716,15 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                     <span>
                       {' '}
                       (
-                      {formatWeldUnits(
-                        draftSimulation.totalUnidades / reportDraft.involvedWelders.length
-                      )}{' '}
-                      por soldador)
+                      {(() => {
+                        const shares = draftSimulation.allocations.map((a) => a.shareUnidades);
+                        const allEqual = shares.every((v) => v === shares[0]);
+                        if (allEqual && shares.length > 0) {
+                          return `${shares[0]} c/u`;
+                        }
+                        return `reparto auto: ${shares.join(' + ')}`;
+                      })()}
+                      )
                     </span>
                   )}
                 </p>

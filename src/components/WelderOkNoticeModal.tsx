@@ -342,7 +342,14 @@ export const WelderOkNoticeModal: React.FC<WelderOkNoticeModalProps> = ({
                 </div>
                 <p className="text-sm font-bold leading-snug">{noticeText}</p>
                 <p className="text-[11px] opacity-80 tabular-nums">
-                  Total calculado del informe:{' '}
+                  {autoBreakdown.longitudMm > 0 && involvedWelders.length > 1 ? (
+                    <>
+                      {autoBreakdown.longitudMm} mm ÷ {involvedWelders.length} ={' '}
+                      {Math.round((autoBreakdown.longitudMm / involvedWelders.length) * 10) / 10}{' '}
+                      mm c/u ·{' '}
+                    </>
+                  ) : null}
+                  Total calculado:{' '}
                   <strong>{autoBreakdown.totalUnidades} unid.</strong>
                   {involvedWelders.length > 0 && (
                     <>

@@ -1255,7 +1255,11 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                     <div className="text-[11px] text-slate-600 tabular-nums">
                       {welderBreakdown.longitudMm > 0 ? (
                         <>
-                          {welderBreakdown.longitudMm} mm ·{' '}
+                          {welderBreakdown.longitudMm} mm
+                          {involvedWelders.length > 1
+                            ? ` (÷ ${involvedWelders.length} = ${Math.round((welderBreakdown.longitudMm / involvedWelders.length) * 10) / 10} mm c/u)`
+                            : ''}{' '}
+                          ·{' '}
                           <strong className="text-slate-900">
                             {welderBreakdown.totalUnidades} unid.
                           </strong>
