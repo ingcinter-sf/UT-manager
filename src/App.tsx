@@ -326,7 +326,6 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showOriginalPdfModal, setShowOriginalPdfModal] = useState(false);
   const [isHojaResumenOpen, setIsHojaResumenOpen] = useState(false);
-  const [isDownloadingOfflineHtml, setIsDownloadingOfflineHtml] = useState(false);
   const [isApprovedEditUnlocked, setIsApprovedEditUnlocked] = useState(false);
   const [welderOkNoticeOpen, setWelderOkNoticeOpen] = useState(false);
   const [batchExportTarget, setBatchExportTarget] = useState<{
@@ -1211,82 +1210,6 @@ export default function App() {
     showToast(`Respaldo completo descargado (${obras.length} obra${obras.length === 1 ? '' : 's'})`);
   };
 
-  const handleDownloadOfflineHtml = async () => {
-    if (isDownloadingOfflineHtml) return;
-    setIsDownloadingOfflineHtml(true);
-    try {
-      const res = await fetch(`./offline/cinter-ut-offline.html?v=${Date.now()}`, {
-        cache: 'no-store',
-      });
-      if (!res.ok) {
-        throw new Error('No se encontró el archivo offline compilado');
-      }
-      const templateHtml = await res.text();
-      if (!templateHtml.includes('id="root"')) {
-        throw new Error('La plantilla offline no es válida');
-      }
-
-      const seedJson = JSON.stringify({
-        obras,
-        activeReport: report,
-        customSoldadores,
-        removedSoldadores,
-        soldadorManualRecords,
-      }).replace(/<\//g, '<\\/');
-
-      const seedTag =
-        '<' + 'script id="cinter-offline-seed" type="application/json">' +
-        seedJson +
-        '<' + '/script>';
-
-      const headEndIdx = templateHtml.lastIndexOf('</head>');
-      const searchFrom = headEndIdx !== -1 ? headEndIdx : 0;
-      const seedOpenMarker = '<' + 'script id="cinter-offline-seed"';
-      const seedCloseMarker = '<' + '/script>';
-      const existingStart = templateHtml.indexOf(seedOpenMarker, searchFrom);
-      let finalHtml: string;
-
-      if (existingStart !== -1) {
-        const existingEnd = templateHtml.indexOf(seedCloseMarker, existingStart);
-        if (existingEnd !== -1) {
-          finalHtml =
-            templateHtml.slice(0, existingStart) +
-            seedTag +
-            templateHtml.slice(existingEnd + seedCloseMarker.length);
-        } else {
-          finalHtml = templateHtml;
-        }
-      } else {
-        const appCodeIdx = templateHtml.indexOf('<' + 'script id="cinter-app-code"', searchFrom);
-        const bodyCloseIdx = templateHtml.lastIndexOf('</body>');
-        const insertAt = appCodeIdx !== -1 ? appCodeIdx : bodyCloseIdx;
-        finalHtml =
-          insertAt !== -1
-            ? `${templateHtml.slice(0, insertAt)}${seedTag}\n${templateHtml.slice(insertAt)}`
-            : `${templateHtml}\n${seedTag}`;
-      }
-
-      const dateStamp = new Date().toISOString().slice(0, 10);
-      const blob = new Blob([finalHtml], { type: 'text/html;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `CINTER-END-UT-Offline_${dateStamp}.html`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
-      showToast(
-        `Versión Offline HTML descargada (${obras.length} obra${obras.length === 1 ? '' : 's'} incluidas)`
-      );
-    } catch (err) {
-      console.error('Error descargando versión offline HTML', err);
-      showToast('No se pudo generar el archivo HTML offline');
-    } finally {
-      setIsDownloadingOfflineHtml(false);
-    }
-  };
-
   const handleImportFullBackup = (fileContent: string) => {
     try {
       const parsed = JSON.parse(fileContent);
@@ -1463,8 +1386,6 @@ export default function App() {
         onImportJson={handleImportJson}
         onOpenPdfComparison={() => setShowOriginalPdfModal(true)}
         onUploadCroquis={handleUploadCroquis}
-        onDownloadOfflineHtml={handleDownloadOfflineHtml}
-        isDownloadingOfflineHtml={isDownloadingOfflineHtml}
         isReportLocked={isReportLocked}
         isDarkMode={isDarkMode}
         onToggleDarkMode={() => setIsDarkMode((prev) => !prev)}

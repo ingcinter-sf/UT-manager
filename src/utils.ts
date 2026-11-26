@@ -5132,15 +5132,19 @@ export const extractSoldadorDisplayName = (label: string): string => {
   return (label || '').replace(/\s*\([^)]+\)\s*$/, '').trim() || label;
 };
 
+/**
+ * Las unidades de soldadura siempre son números enteros:
+ * parte decimal >= 0.4 redondea hacia arriba (ej: 1.4 -> 2, 1.3 -> 1).
+ */
 export const roundWeldUnits = (val: number): number => {
-  if (!isFinite(val)) return 0;
-  return Math.round(val * 100) / 100;
+  if (!isFinite(val) || val <= 0) return 0;
+  const whole = Math.floor(val + 1e-9);
+  const frac = val - whole;
+  return frac >= 0.4 - 1e-9 ? whole + 1 : whole;
 };
 
 export const formatWeldUnits = (val: number): string => {
-  const rounded = roundWeldUnits(val);
-  if (Number.isInteger(rounded)) return String(rounded);
-  return rounded.toFixed(2).replace(/\.?0+$/, '');
+  return String(roundWeldUnits(val));
 };
 
 export const parseSumatoriaLongMm = (raw?: string): number => {
@@ -5155,12 +5159,12 @@ export const parseSumatoriaLongMm = (raw?: string): number => {
 };
 
 /**
- * Por cada 300 mm evaluados se computa 1 unidad de soldadura.
- * Si es > 0 y < 300 mm, igualmente se toma como 1 unidad (ceil(L / 300)).
+ * Por cada 300 mm evaluados se computa 1 unidad de soldadura (entero con regla >= 0.4 -> arriba).
+ * Si es > 0 y < 300 mm, igualmente se toma como 1 unidad.
  */
 export const computeTotalUnidadesSoldadura = (longitudMm: number): number => {
   if (!isFinite(longitudMm) || longitudMm <= 0) return 0;
-  return Math.max(1, Math.ceil(longitudMm / 300));
+  return Math.max(1, roundWeldUnits(longitudMm / 300));
 };
 
 export const isReportCompletedForSoldadores = (report?: ReportData | null): boolean => {
@@ -5278,7 +5282,8 @@ export const computeSoldadoresBreakdownForReport = (
 
   const count = involvedWelders.length;
   const shareUnidades = count > 0 ? roundWeldUnits(totalUnidades / count) : 0;
-  const longitudAsignadaMm = count > 0 ? roundWeldUnits(longitudMm / count) : 0;
+  const longitudAsignadaMm =
+    count > 0 ? Math.round((longitudMm / count) * 100) / 100 : 0;
   const overrides = report.soldadoresUnidadesEditadas || {};
 
   const allocations: CalculatedWelderAllocation[] = involvedWelders.map((welder) => {

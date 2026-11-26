@@ -1899,7 +1899,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                               <input
                                 type="number"
                                 min="0"
-                                step="0.5"
+                                step="1"
                                 value={valAprob}
                                 onChange={(e) =>
                                   updateAllocField({ aprobadas: e.target.value })
@@ -1914,7 +1914,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                               <input
                                 type="number"
                                 min="0"
-                                step="0.5"
+                                step="1"
                                 value={valRech}
                                 onChange={(e) =>
                                   updateAllocField({ rechazadas: e.target.value })
@@ -2101,7 +2101,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                   <input
                     type="number"
                     min="0"
-                    step="0.5"
+                    step="1"
                     value={manualForm.aprobadas}
                     onChange={(e) =>
                       setManualForm({ ...manualForm, aprobadas: e.target.value })
@@ -2116,7 +2116,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                   <input
                     type="number"
                     min="0"
-                    step="0.5"
+                    step="1"
                     value={manualForm.rechazadas}
                     onChange={(e) =>
                       setManualForm({ ...manualForm, rechazadas: e.target.value })

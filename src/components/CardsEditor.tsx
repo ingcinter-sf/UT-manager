@@ -291,7 +291,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   ) => {
     if (isLocked) return;
     const parsed = parseFloat(rawVal.replace(',', '.'));
-    const numeric = isNaN(parsed) || parsed < 0 ? 0 : parsed;
+    const numeric = isNaN(parsed) || parsed < 0 ? 0 : roundWeldUnits(parsed);
     const currentAlloc = welderBreakdown.allocations.find(
       (a) => a.soldadorLabel === welderLabel
     );
@@ -1332,7 +1332,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                               <input
                                 type="number"
                                 min="0"
-                                step="0.5"
+                                step="1"
                                 value={alloc.aprobadas}
                                 onChange={(e) =>
                                   handleEditWelderAllocation(
@@ -1349,7 +1349,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                               <input
                                 type="number"
                                 min="0"
-                                step="0.5"
+                                step="1"
                                 value={alloc.rechazadas}
                                 onChange={(e) =>
                                   handleEditWelderAllocation(

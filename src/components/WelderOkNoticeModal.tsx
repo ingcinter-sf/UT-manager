@@ -414,7 +414,7 @@ export const WelderOkNoticeModal: React.FC<WelderOkNoticeModalProps> = ({
                           <input
                             type="number"
                             min="0"
-                            step="0.5"
+                            step="1"
                             value={row.aprobadasStr}
                             onChange={(e) =>
                               handleUpdateField(
@@ -423,6 +423,15 @@ export const WelderOkNoticeModal: React.FC<WelderOkNoticeModalProps> = ({
                                 row.autoAlloc
                               )
                             }
+                            onBlur={() => {
+                              if (row.isEdited && row.aprobadasStr !== String(row.aprobadas)) {
+                                handleUpdateField(
+                                  row.autoAlloc.soldadorLabel,
+                                  { aprobadas: String(row.aprobadas) },
+                                  row.autoAlloc
+                                );
+                              }
+                            }}
                             className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white font-mono font-bold text-emerald-800 tabular-nums"
                           />
                         </div>
@@ -433,7 +442,7 @@ export const WelderOkNoticeModal: React.FC<WelderOkNoticeModalProps> = ({
                           <input
                             type="number"
                             min="0"
-                            step="0.5"
+                            step="1"
                             value={row.rechazadasStr}
                             onChange={(e) =>
                               handleUpdateField(
@@ -442,6 +451,15 @@ export const WelderOkNoticeModal: React.FC<WelderOkNoticeModalProps> = ({
                                 row.autoAlloc
                               )
                             }
+                            onBlur={() => {
+                              if (row.isEdited && row.rechazadasStr !== String(row.rechazadas)) {
+                                handleUpdateField(
+                                  row.autoAlloc.soldadorLabel,
+                                  { rechazadas: String(row.rechazadas) },
+                                  row.autoAlloc
+                                );
+                              }
+                            }}
                             className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white font-mono font-bold text-red-800 tabular-nums"
                           />
                         </div>
