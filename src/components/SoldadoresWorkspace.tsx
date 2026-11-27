@@ -29,6 +29,7 @@ import {
 import {
   AlertTriangle,
   ArrowUpRight,
+  Building2,
   Calendar,
   Download,
   Edit3,
@@ -119,7 +120,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
   onOpenPieza,
   onNotify,
 }) => {
-  const [activeTab, setActiveTab] = useState<'resumen' | 'detalle'>('resumen');
+  const [activeTab, setActiveTab] = useState<'resumen' | 'por_obra' | 'detalle'>('resumen');
   const [summaryViewMode, setSummaryViewMode] = useState<'lista' | 'tarjetas'>('lista');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedObraFilter, setSelectedObraFilter] = useState<string>('TODAS');
@@ -400,6 +401,124 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
     selectedSoldadorFilter,
   ]);
 
+  // Summary grouped by Obra and Welder
+  interface ObraWelderGroup {
+    obraNombre: string;
+    registrosCount: number;
+    aprobadas: number;
+    rechazadas: number;
+    totalUnidades: number;
+    porcentajeRechazo: number;
+    porcentajeAprobacion: number;
+    welders: WelderSummaryRow[];
+  }
+
+  const obraGroupedSummary = useMemo((): ObraWelderGroup[] => {
+    const byObra = new Map<
+      string,
+      {
+        registrosCount: number;
+        aprobadas: number;
+        rechazadas: number;
+        byWelder: Map<string, WelderSummaryRow>;
+      }
+    >();
+
+    for (const e of filteredEntries) {
+      const obraName = (e.obraNombre || '').trim() || 'Sin obra';
+      let group = byObra.get(obraName);
+      if (!group) {
+        group = {
+          registrosCount: 0,
+          aprobadas: 0,
+          rechazadas: 0,
+          byWelder: new Map<string, WelderSummaryRow>(),
+        };
+        byObra.set(obraName, group);
+      }
+
+      group.registrosCount += 1;
+      group.aprobadas = roundWeldUnits(group.aprobadas + e.aprobadas);
+      group.rechazadas = roundWeldUnits(group.rechazadas + e.rechazadas);
+
+      const existing = group.byWelder.get(e.soldadorLabel) || {
+        soldadorLabel: e.soldadorLabel,
+        cuno: e.cuno,
+        nombre: e.nombre,
+        registrosCount: 0,
+        aprobadas: 0,
+        rechazadas: 0,
+        totalUnidades: 0,
+        porcentajeRechazo: 0,
+        porcentajeAprobacion: 0,
+        ultimaFecha: '',
+        ultimaFechaIso: '',
+        hasUnassignedErrors: false,
+      };
+
+      existing.registrosCount += 1;
+      existing.aprobadas = roundWeldUnits(existing.aprobadas + e.aprobadas);
+      existing.rechazadas = roundWeldUnits(existing.rechazadas + e.rechazadas);
+      existing.totalUnidades = roundWeldUnits(existing.aprobadas + existing.rechazadas);
+      existing.porcentajeRechazo =
+        existing.totalUnidades > 0
+          ? Math.round((existing.rechazadas / existing.totalUnidades) * 1000) / 10
+          : 0;
+      existing.porcentajeAprobacion =
+        existing.totalUnidades > 0
+          ? Math.round((existing.aprobadas / existing.totalUnidades) * 1000) / 10
+          : 0;
+      if (e.hasUnassignedErrors) existing.hasUnassignedErrors = true;
+      if (
+        e.fecha &&
+        (!existing.ultimaFecha ||
+          (e.fechaIso &&
+            (!existing.ultimaFechaIso || e.fechaIso > existing.ultimaFechaIso)))
+      ) {
+        existing.ultimaFecha = e.fecha;
+        existing.ultimaFechaIso = e.fechaIso;
+      }
+
+      group.byWelder.set(e.soldadorLabel, existing);
+    }
+
+    return Array.from(byObra.entries())
+      .map(([obraNombre, data]) => {
+        const totalUnidades = roundWeldUnits(data.aprobadas + data.rechazadas);
+        const porcentajeRechazo =
+          totalUnidades > 0
+            ? Math.round((data.rechazadas / totalUnidades) * 1000) / 10
+            : 0;
+        const porcentajeAprobacion =
+          totalUnidades > 0
+            ? Math.round((data.aprobadas / totalUnidades) * 1000) / 10
+            : 0;
+        const welders = Array.from(data.byWelder.values()).sort((a, b) => {
+          if (b.totalUnidades !== a.totalUnidades) {
+            return b.totalUnidades - a.totalUnidades;
+          }
+          return a.nombre.localeCompare(b.nombre);
+        });
+
+        return {
+          obraNombre,
+          registrosCount: data.registrosCount,
+          aprobadas: data.aprobadas,
+          rechazadas: data.rechazadas,
+          totalUnidades,
+          porcentajeRechazo,
+          porcentajeAprobacion,
+          welders,
+        };
+      })
+      .sort((a, b) => {
+        if (b.totalUnidades !== a.totalUnidades) {
+          return b.totalUnidades - a.totalUnidades;
+        }
+        return a.obraNombre.localeCompare(b.obraNombre);
+      });
+  }, [filteredEntries]);
+
   // Global KPI totals
   const kpiTotals = useMemo(() => {
     const activeWeldersSet = new Set<string>();
@@ -613,12 +732,13 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
   };
 
   // Manual records handlers
-  const openNewManualModal = (prefillSoldador?: string) => {
+  const openNewManualModal = (prefillSoldador?: string, prefillObra?: string) => {
     setEditingManualId(null);
     setManualForm({
       soldadorLabel: prefillSoldador || allWeldersRoster[0]?.label || '',
       fecha: todayShortDate(),
-      obraNombre: selectedObraFilter !== 'TODAS' ? selectedObraFilter : '',
+      obraNombre:
+        prefillObra || (selectedObraFilter !== 'TODAS' ? selectedObraFilter : ''),
       caratulaLetra: '',
       identificacionPieza: '',
       ensayoNumero: '',
@@ -870,6 +990,22 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
     const wsResumen = XLSX.utils.json_to_sheet(resumenData);
     XLSX.utils.book_append_sheet(wb, wsResumen, 'Resumen por Soldador');
 
+    const porObraData = obraGroupedSummary.flatMap((group) =>
+      group.welders.map((row) => ({
+        Obra: group.obraNombre,
+        Cuño: row.cuno || '-',
+        Soldador: row.nombre,
+        Registros: row.registrosCount,
+        'Unid. Aprobadas': row.aprobadas,
+        'Unid. Rechazadas': row.rechazadas,
+        'Total Unidades': row.totalUnidades,
+        '% Rechazo': `${row.porcentajeRechazo}%`,
+        'Última Fecha': row.ultimaFecha || '-',
+      }))
+    );
+    const wsPorObra = XLSX.utils.json_to_sheet(porObraData);
+    XLSX.utils.book_append_sheet(wb, wsPorObra, 'Por Obra y Soldador');
+
     const detalleData = filteredEntries.map((e) => ({
       Fecha: e.fecha || '-',
       Cuño: e.cuno || '-',
@@ -1081,7 +1217,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
       <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Segmented View Switcher */}
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
             <button
               type="button"
               onClick={() => setActiveTab('resumen')}
@@ -1091,7 +1227,18 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Resumen por Soldador
+              Totales por Soldador
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('por_obra')}
+              className={`px-3 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
+                activeTab === 'por_obra'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Por Obra ({obraGroupedSummary.length})
             </button>
             <button
               type="button"
@@ -1107,7 +1254,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {activeTab === 'resumen' && (
+            {(activeTab === 'resumen' || activeTab === 'por_obra') && (
               <>
                 <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
                   <button
@@ -1136,14 +1283,16 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                   </button>
                 </div>
 
-                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50">
-                  <input
-                    type="checkbox"
-                    checked={showAllRosterInSummary}
-                    onChange={(e) => setShowAllRosterInSummary(e.target.checked)}
-                  />
-                  <span>Incluir soldadores sin registros</span>
-                </label>
+                {activeTab === 'resumen' && (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50">
+                    <input
+                      type="checkbox"
+                      checked={showAllRosterInSummary}
+                      onChange={(e) => setShowAllRosterInSummary(e.target.checked)}
+                    />
+                    <span>Incluir soldadores sin registros</span>
+                  </label>
+                )}
               </>
             )}
 
@@ -1396,14 +1545,24 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                     >
                       {/* Card Header */}
                       <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <h3 className="text-base font-bold text-slate-900 truncate">
-                            {row.nombre}
-                          </h3>
-                          <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                            Cuño {row.cuno || '-'} · {row.registrosCount} reg. ·{' '}
-                            {row.ultimaFecha ? `Últ. ${row.ultimaFecha}` : 'Sin fecha'}
-                          </p>
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-300 flex flex-col items-center justify-center shrink-0">
+                            <span className="text-[9px] font-bold uppercase tracking-wider text-amber-700 leading-none">
+                              Cuño
+                            </span>
+                            <span className="mt-0.5 text-lg font-extrabold font-mono text-slate-900 leading-none tabular-nums">
+                              {row.cuno || '-'}
+                            </span>
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="text-base font-bold text-slate-900 truncate">
+                              {row.nombre}
+                            </h3>
+                            <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                              {row.registrosCount} reg. ·{' '}
+                              {row.ultimaFecha ? `Últ. ${row.ultimaFecha}` : 'Sin fecha'}
+                            </p>
+                          </div>
                         </div>
                         <button
                           type="button"
@@ -1517,6 +1676,315 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
               <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <span className="font-bold text-slate-900">
                   Totales ({welderSummaryRows.length} soldadores · {filteredEntries.length} registros)
+                </span>
+                <div className="flex flex-wrap items-center gap-5 font-mono tabular-nums">
+                  <span className="text-emerald-700 font-bold">
+                    Aprobadas: {formatWeldUnits(kpiTotals.aprobadas)}
+                  </span>
+                  <span className="text-red-700 font-bold">
+                    Rechazadas: {formatWeldUnits(kpiTotals.rechazadas)}
+                  </span>
+                  <span className="text-slate-900 font-extrabold">
+                    Total: {formatWeldUnits(kpiTotals.totalUnidades)}
+                  </span>
+                  <span className="text-slate-600 font-semibold">
+                    Rechazo: {kpiTotals.pctRechazo}%
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* TAB 1.5: DISCRIMINADO POR OBRA Y SOLDADOR */}
+      {activeTab === 'por_obra' && (
+        <>
+          {obraGroupedSummary.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-2.5">
+              <p className="text-sm font-bold text-slate-800">
+                No hay registros agrupados por obra con los filtros actuales
+              </p>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Cuando completes informes en Obras y Control con soldadores tildados o registres cargas manuales, aquí verás el detalle discriminado por cada obra.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {obraGroupedSummary.map((group) => (
+                <div
+                  key={group.obraNombre}
+                  className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+                >
+                  {/* Obra Header Strip */}
+                  <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center shrink-0">
+                        <Building2 className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-slate-900 truncate">
+                          Obra {group.obraNombre}
+                        </h3>
+                        <p className="text-[11px] text-slate-500 tabular-nums">
+                          {group.welders.length} soldador
+                          {group.welders.length === 1 ? '' : 'es'} · {group.registrosCount}{' '}
+                          registro{group.registrosCount === 1 ? '' : 's'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums">
+                      <span className="text-emerald-700 font-bold">
+                        Aprobadas: {formatWeldUnits(group.aprobadas)}
+                      </span>
+                      <span className="text-red-700 font-bold">
+                        Rechazadas: {formatWeldUnits(group.rechazadas)}
+                      </span>
+                      <span className="text-slate-900 font-extrabold">
+                        Total: {formatWeldUnits(group.totalUnidades)}
+                      </span>
+                      <span
+                        className={
+                          group.porcentajeRechazo > 0
+                            ? 'font-bold text-red-700'
+                            : 'text-slate-600 font-semibold'
+                        }
+                      >
+                        Rechazo: {group.porcentajeRechazo}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {summaryViewMode === 'lista' ? (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-white border-b border-slate-200 text-slate-600 font-semibold">
+                            <th className="py-2.5 px-4 w-20">Cuño</th>
+                            <th className="py-2.5 px-4">Soldador</th>
+                            <th className="py-2.5 px-4 text-right">Informes</th>
+                            <th className="py-2.5 px-4 text-right text-emerald-700">
+                              Unid. Aprobadas
+                            </th>
+                            <th className="py-2.5 px-4 text-right text-red-700">
+                              Unid. Rechazadas
+                            </th>
+                            <th className="py-2.5 px-4 text-right">Total Unid.</th>
+                            <th className="py-2.5 px-4 text-right">% Rechazo</th>
+                            <th className="py-2.5 px-4">Última Fecha</th>
+                            <th className="py-2.5 px-4 text-right">Acciones</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {group.welders.map((row) => (
+                            <tr
+                              key={`${group.obraNombre}-${row.soldadorLabel}`}
+                              className="hover:bg-slate-50 transition-colors"
+                            >
+                              <td className="py-2.5 px-4 font-mono font-bold text-slate-800 tabular-nums">
+                                {row.cuno || '-'}
+                              </td>
+                              <td className="py-2.5 px-4 font-bold text-slate-900">
+                                <div className="flex items-center gap-2">
+                                  <span>{row.nombre}</span>
+                                  {row.hasUnassignedErrors && (
+                                    <span className="text-[10.5px] font-semibold text-amber-700">
+                                      · Error pendiente de asignar
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-4 text-right text-slate-700 tabular-nums">
+                                {row.registrosCount}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-bold text-emerald-700 font-mono tabular-nums">
+                                {formatWeldUnits(row.aprobadas)}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-bold text-red-700 font-mono tabular-nums">
+                                {formatWeldUnits(row.rechazadas)}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-extrabold text-slate-900 font-mono tabular-nums">
+                                {formatWeldUnits(row.totalUnidades)}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                                <span
+                                  className={
+                                    row.porcentajeRechazo > 0
+                                      ? 'font-bold text-red-700'
+                                      : 'text-slate-500'
+                                  }
+                                >
+                                  {row.porcentajeRechazo}%
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-4 text-slate-600 tabular-nums whitespace-nowrap">
+                                {row.ultimaFecha || '-'}
+                              </td>
+                              <td className="py-2.5 px-4 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedObraFilter(group.obraNombre);
+                                    setSelectedSoldadorFilter(row.soldadorLabel);
+                                    setActiveTab('detalle');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap"
+                                >
+                                  <span>Ver fechas</span>
+                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                      {group.welders.map((row) => {
+                        const aprobPct =
+                          row.totalUnidades > 0
+                            ? Math.min(
+                                100,
+                                Math.max(0, (row.aprobadas / row.totalUnidades) * 100)
+                              )
+                            : 0;
+                        const rechPct =
+                          row.totalUnidades > 0
+                            ? Math.min(
+                                100 - aprobPct,
+                                Math.max(0, (row.rechazadas / row.totalUnidades) * 100)
+                              )
+                            : 0;
+
+                        return (
+                          <div
+                            key={`${group.obraNombre}-${row.soldadorLabel}`}
+                            className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-3.5 hover:border-slate-300 transition-colors"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-300 flex flex-col items-center justify-center shrink-0">
+                                  <span className="text-[9px] font-bold uppercase tracking-wider text-amber-700 leading-none">
+                                    Cuño
+                                  </span>
+                                  <span className="mt-0.5 text-lg font-extrabold font-mono text-slate-900 leading-none tabular-nums">
+                                    {row.cuno || '-'}
+                                  </span>
+                                </div>
+                                <div className="min-w-0">
+                                  <h4 className="text-sm font-bold text-slate-900 truncate">
+                                    {row.nombre}
+                                  </h4>
+                                  <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                                    {row.registrosCount} reg. ·{' '}
+                                    {row.ultimaFecha ? `Últ. ${row.ultimaFecha}` : 'Sin fecha'}
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="pt-2.5 border-t border-slate-100 grid grid-cols-3 gap-3">
+                              <div>
+                                <div className="text-[11px] font-semibold text-emerald-700">
+                                  Aprobadas
+                                </div>
+                                <div className="mt-0.5 text-lg font-bold text-emerald-700 font-mono tabular-nums">
+                                  {formatWeldUnits(row.aprobadas)}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-[11px] font-semibold text-red-700">
+                                  Rechazadas
+                                </div>
+                                <div
+                                  className={`mt-0.5 text-lg font-bold font-mono tabular-nums ${
+                                    row.rechazadas > 0 ? 'text-red-700' : 'text-slate-500'
+                                  }`}
+                                >
+                                  {formatWeldUnits(row.rechazadas)}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-[11px] font-semibold text-slate-500">
+                                  Total unid.
+                                </div>
+                                <div className="mt-0.5 text-lg font-extrabold text-slate-900 font-mono tabular-nums">
+                                  {formatWeldUnits(row.totalUnidades)}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden flex">
+                                {aprobPct > 0 && (
+                                  <div
+                                    className="h-full bg-emerald-600"
+                                    style={{ width: `${aprobPct}%` }}
+                                  />
+                                )}
+                                {rechPct > 0 && (
+                                  <div
+                                    className="h-full bg-red-600"
+                                    style={{ width: `${rechPct}%` }}
+                                  />
+                                )}
+                              </div>
+                              <div className="mt-1.5 flex items-center justify-between text-[11px] tabular-nums">
+                                <span className="text-slate-500">
+                                  {row.porcentajeAprobacion}% aprobación
+                                </span>
+                                <span
+                                  className={
+                                    row.porcentajeRechazo > 0
+                                      ? 'font-bold text-red-700'
+                                      : 'text-slate-500'
+                                  }
+                                >
+                                  Rechazo: {row.porcentajeRechazo}%
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openNewManualModal(row.soldadorLabel, group.obraNombre)
+                                }
+                                className="inline-flex items-center gap-1 font-semibold text-slate-600 hover:text-blue-700 whitespace-nowrap"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Carga manual</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedObraFilter(group.obraNombre);
+                                  setSelectedSoldadorFilter(row.soldadorLabel);
+                                  setActiveTab('detalle');
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap"
+                              >
+                                <span>Ver fechas</span>
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {/* Compact Grand Totals Strip */}
+              <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <span className="font-bold text-slate-900">
+                  Totales generales ({obraGroupedSummary.length} obra
+                  {obraGroupedSummary.length === 1 ? '' : 's'} · {filteredEntries.length}{' '}
+                  registros)
                 </span>
                 <div className="flex flex-wrap items-center gap-5 font-mono tabular-nums">
                   <span className="text-emerald-700 font-bold">
