@@ -29,6 +29,7 @@ import {
 import {
   AlertTriangle,
   ArrowUpRight,
+  BarChart3,
   Calendar,
   Download,
   Edit3,
@@ -48,6 +49,13 @@ import {
   X,
 } from 'lucide-react';
 import { CinterLogo } from './CinterLogo';
+import {
+  ObraWelderGroup,
+  WelderObraChartsView,
+  WelderSummaryRow,
+  WelderTimelineChartView,
+  WelderTotalsChartView,
+} from './WelderPerformanceCharts';
 
 interface SoldadoresWorkspaceProps {
   obras: ObraItem[];
@@ -123,7 +131,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
   onNotify,
 }) => {
   const [activeTab, setActiveTab] = useState<'resumen' | 'por_obra' | 'detalle'>('resumen');
-  const [summaryViewMode, setSummaryViewMode] = useState<'lista' | 'tarjetas'>('lista');
+  const [summaryViewMode, setSummaryViewMode] = useState<'lista' | 'tarjetas' | 'grafico'>('lista');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedObraFilter, setSelectedObraFilter] = useState<string>('TODAS');
   const [selectedSoldadorFilter, setSelectedSoldadorFilter] = useState<string>('TODOS');
@@ -305,21 +313,6 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
   ]);
 
   // Summary per welder
-  interface WelderSummaryRow {
-    soldadorLabel: string;
-    cuno: string;
-    nombre: string;
-    registrosCount: number;
-    aprobadas: number;
-    rechazadas: number;
-    totalUnidades: number;
-    porcentajeRechazo: number;
-    porcentajeAprobacion: number;
-    ultimaFecha: string;
-    ultimaFechaIso: string;
-    hasUnassignedErrors: boolean;
-  }
-
   const welderSummaryRows = useMemo(() => {
     const byWelder = new Map<string, WelderSummaryRow>();
 
@@ -404,19 +397,6 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
   ]);
 
   // Summary grouped by Obra and Welder
-  interface ObraWelderGroup {
-    obraNombre: string;
-    cliente?: string;
-    clienteLogo?: string | null;
-    registrosCount: number;
-    aprobadas: number;
-    rechazadas: number;
-    totalUnidades: number;
-    porcentajeRechazo: number;
-    porcentajeAprobacion: number;
-    welders: WelderSummaryRow[];
-  }
-
   const obraGroupedSummary = useMemo((): ObraWelderGroup[] => {
     const byObra = new Map<
       string,
@@ -1047,7 +1027,12 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
   const handlePrintPdf = () => {
     const prevTitle = document.title;
     const dateStamp = new Date().toISOString().slice(0, 10);
-    const viewSlug = summaryViewMode === 'tarjetas' ? 'Tarjetas' : 'Lista';
+    const viewSlug =
+      summaryViewMode === 'tarjetas'
+        ? 'Tarjetas'
+        : summaryViewMode === 'grafico'
+        ? 'Grafico'
+        : 'Lista';
     const sectionSlug =
       activeTab === 'resumen'
         ? `Totales_${viewSlug}`
@@ -1083,12 +1068,19 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
       ? obraGroupedSummary.length > 0
       : filteredEntries.length > 0;
 
+  const viewDisplayLabel =
+    summaryViewMode === 'tarjetas'
+      ? 'Tarjetas'
+      : summaryViewMode === 'grafico'
+      ? 'Gráfico'
+      : 'Lista';
+
   const printSectionTitle =
     activeTab === 'resumen'
-      ? `Totales por Soldador · Vista ${summaryViewMode === 'tarjetas' ? 'Tarjetas' : 'Lista'}`
+      ? `Totales por Soldador · Vista ${viewDisplayLabel}`
       : activeTab === 'por_obra'
-      ? `Discriminado por Obra · Vista ${summaryViewMode === 'tarjetas' ? 'Tarjetas' : 'Lista'}`
-      : `Registro Detallado por Fecha · Vista ${summaryViewMode === 'tarjetas' ? 'Tarjetas' : 'Lista'}`;
+      ? `Discriminado por Obra · Vista ${viewDisplayLabel}`
+      : `Registro Detallado por Fecha · Vista ${viewDisplayLabel}`;
 
   const printFilterParts: string[] = [];
   if (selectedObraFilter !== 'TODAS') {
@@ -1362,6 +1354,19 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                 <LayoutGrid className="w-3.5 h-3.5" />
                 <span>Tarjetas</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setSummaryViewMode('grafico')}
+                title="Ver gráfico de desempeño por soldador"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md font-semibold transition-all whitespace-nowrap ${
+                  summaryViewMode === 'grafico'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>Gráfico</span>
+              </button>
             </div>
 
             <div className="h-5 w-px bg-slate-200 hidden sm:block" aria-hidden="true" />
@@ -1543,6 +1548,16 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                 </button>
               </div>
             </div>
+          ) : summaryViewMode === 'grafico' ? (
+            <WelderTotalsChartView
+              rows={welderSummaryRows}
+              kpiTotals={kpiTotals}
+              filteredCount={filteredEntries.length}
+              onSelectWelder={(label) => {
+                setSelectedSoldadorFilter(label);
+                setActiveTab('detalle');
+              }}
+            />
           ) : summaryViewMode === 'lista' ? (
             <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg overflow-hidden print:overflow-visible">
               <div className="overflow-x-auto print:overflow-visible">
@@ -1843,6 +1858,17 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                 Cuando completes informes en Obras y Control con soldadores tildados o registres cargas manuales, aquí verás el detalle discriminado por cada obra.
               </p>
             </div>
+          ) : summaryViewMode === 'grafico' ? (
+            <WelderObraChartsView
+              groups={obraGroupedSummary}
+              kpiTotals={kpiTotals}
+              filteredCount={filteredEntries.length}
+              onSelectObraWelder={(obraNombre, label) => {
+                setSelectedObraFilter(obraNombre);
+                setSelectedSoldadorFilter(label);
+                setActiveTab('detalle');
+              }}
+            />
           ) : (
             <div className="space-y-4 print:space-y-3">
               {obraGroupedSummary.map((group) => (
@@ -2163,6 +2189,16 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                 Probá cambiando el filtro de fechas, obra o soldador, o agregá una carga manual.
               </p>
             </div>
+          ) : summaryViewMode === 'grafico' ? (
+            <WelderTimelineChartView
+              entries={filteredEntries}
+              welderRows={welderSummaryRows}
+              kpiTotals={kpiTotals}
+              onSelectWelder={(label) => {
+                setSelectedSoldadorFilter(label);
+                setSummaryViewMode('lista');
+              }}
+            />
           ) : summaryViewMode === 'lista' ? (
             <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg overflow-hidden print:overflow-visible">
               <div className="overflow-x-auto print:overflow-visible">
