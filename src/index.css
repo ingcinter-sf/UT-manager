@@ -10,7 +10,10 @@
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
+}
 
+/* Dark Mode Screen Surfaces (strictly excluded from printable A4 sheets and print media) */
+@media screen {
   html.dark {
     color-scheme: dark;
   }
@@ -19,10 +22,7 @@
     background-color: #0b1120;
     color: #e2e8f0;
   }
-}
 
-/* Dark Mode Screen Surfaces (strictly excluded from printable A4 sheets and print media) */
-@media screen {
   html.dark .app-shell {
     background-color: #0b1120 !important;
     color: #e2e8f0;
@@ -224,10 +224,14 @@
   @page {
     size: A4 portrait;
     margin: 6mm;
+    background: #ffffff;
   }
 
+  :root,
   html,
+  html.dark,
   body {
+    color-scheme: light !important;
     background: #ffffff !important;
     background-color: #ffffff !important;
     color: #0f172a !important;
