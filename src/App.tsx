@@ -69,6 +69,8 @@ import {
   CheckCircle,
   X,
   LayoutGrid,
+  Eye,
+  Columns,
   Printer,
   ArrowLeft,
   ArrowRight,
@@ -1438,7 +1440,11 @@ export default function App() {
               : 'bg-slate-100 text-slate-600 border-slate-300';
 
           return (
-            <div className="no-print w-full max-w-5xl mb-4 bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-xs space-y-2.5 text-xs">
+            <div
+              className={`no-print w-full ${
+                appMode === 'split' ? 'max-w-7xl' : 'max-w-5xl'
+              } mb-4 bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-xs space-y-2.5 text-xs`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 {/* Left: Breadcrumb + Live Status + Auto-saved */}
                 <div className="flex flex-wrap items-center gap-2 text-slate-600 min-w-0">
@@ -1537,23 +1543,74 @@ export default function App() {
                 )}
               </div>
 
-              {/* Continuous Piece Navigation Row */}
-              {activePiezaCtx && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              {/* Carga UT Sub-Views & Continuous Piece Navigation Row */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100">
+                {/* Left: Sub-views inside Carga UT */}
+                <div
+                  className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg"
+                  role="tablist"
+                  aria-label="Vistas de Carga UT"
+                >
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedObraId(activePiezaCtx.ctxObra.id);
-                      setSelectedCaratulaId(activePiezaCtx.ctxCaratula.id);
-                      handleSetAppMode('obras');
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap"
+                    role="tab"
+                    aria-selected={appMode === 'cards'}
+                    onClick={() => handleSetAppMode('cards')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition-all whitespace-nowrap ${
+                      appMode === 'cards'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
+                    }`}
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Volver a Lista de Piezas</span>
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>Tarjetas</span>
                   </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={appMode === 'preview'}
+                    onClick={() => handleSetAppMode('preview')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition-all whitespace-nowrap ${
+                      appMode === 'preview'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Vista Informe</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={appMode === 'split'}
+                    onClick={() => handleSetAppMode('split')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition-all whitespace-nowrap ${
+                      appMode === 'split'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
+                    }`}
+                  >
+                    <Columns className="w-3.5 h-3.5" />
+                    <span>Vista Dividida</span>
+                  </button>
+                </div>
 
-                  <div className="flex items-center gap-2">
+                {/* Right: Continuous Piece Navigation */}
+                {activePiezaCtx && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedObraId(activePiezaCtx.ctxObra.id);
+                        setSelectedCaratulaId(activePiezaCtx.ctxCaratula.id);
+                        handleSetAppMode('obras');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Volver a Lista de Piezas</span>
+                    </button>
+
                     <button
                       type="button"
                       disabled={!prevPieza}
@@ -1598,8 +1655,8 @@ export default function App() {
                       </button>
                     )}
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           );
         })()}

@@ -29,16 +29,17 @@ import {
 import {
   AlertTriangle,
   ArrowUpRight,
-  Building2,
   Calendar,
   Download,
   Edit3,
   Filter,
   Flame,
+  FolderKanban,
   LayoutGrid,
   List,
   Lock,
   Plus,
+  Printer,
   RotateCcw,
   Search,
   Trash2,
@@ -46,6 +47,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { CinterLogo } from './CinterLogo';
 
 interface SoldadoresWorkspaceProps {
   obras: ObraItem[];
@@ -404,6 +406,8 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
   // Summary grouped by Obra and Welder
   interface ObraWelderGroup {
     obraNombre: string;
+    cliente?: string;
+    clienteLogo?: string | null;
     registrosCount: number;
     aprobadas: number;
     rechazadas: number;
@@ -500,8 +504,14 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
           return a.nombre.localeCompare(b.nombre);
         });
 
+        const matchedObra = obras.find(
+          (o) => o.nombre.trim().toLowerCase() === obraNombre.toLowerCase()
+        );
+
         return {
           obraNombre,
+          cliente: matchedObra?.cliente,
+          clienteLogo: matchedObra?.clienteLogo,
           registrosCount: data.registrosCount,
           aprobadas: data.aprobadas,
           rechazadas: data.rechazadas,
@@ -517,7 +527,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
         }
         return a.obraNombre.localeCompare(b.obraNombre);
       });
-  }, [filteredEntries]);
+  }, [filteredEntries, obras]);
 
   // Global KPI totals
   const kpiTotals = useMemo(() => {
@@ -1034,6 +1044,31 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
     onNotify('Planilla Excel de Soldadores exportada');
   };
 
+  const handlePrintPdf = () => {
+    const prevTitle = document.title;
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const viewSlug = summaryViewMode === 'tarjetas' ? 'Tarjetas' : 'Lista';
+    const sectionSlug =
+      activeTab === 'resumen'
+        ? `Totales_${viewSlug}`
+        : activeTab === 'por_obra'
+        ? `PorObra_${viewSlug}`
+        : `PorFecha_${viewSlug}`;
+    const obraSlug =
+      selectedObraFilter !== 'TODAS'
+        ? `_${selectedObraFilter.replace(/[^a-zA-Z0-9_-]+/g, '_')}`
+        : '';
+
+    document.title = `CINTER_Soldadores_${sectionSlug}${obraSlug}_${dateStamp}`;
+    const restore = () => {
+      document.title = prevTitle;
+      window.removeEventListener('afterprint', restore);
+    };
+    window.addEventListener('afterprint', restore);
+    window.print();
+    setTimeout(restore, 4000);
+  };
+
   const hasActiveFilters =
     searchTerm.trim() !== '' ||
     selectedObraFilter !== 'TODAS' ||
@@ -1041,10 +1076,77 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
     dateFromIso !== '' ||
     dateToIso !== '';
 
+  const canPrintCurrentView =
+    activeTab === 'resumen'
+      ? welderSummaryRows.length > 0
+      : activeTab === 'por_obra'
+      ? obraGroupedSummary.length > 0
+      : filteredEntries.length > 0;
+
+  const printSectionTitle =
+    activeTab === 'resumen'
+      ? `Totales por Soldador · Vista ${summaryViewMode === 'tarjetas' ? 'Tarjetas' : 'Lista'}`
+      : activeTab === 'por_obra'
+      ? `Discriminado por Obra · Vista ${summaryViewMode === 'tarjetas' ? 'Tarjetas' : 'Lista'}`
+      : `Registro Detallado por Fecha · Vista ${summaryViewMode === 'tarjetas' ? 'Tarjetas' : 'Lista'}`;
+
+  const printFilterParts: string[] = [];
+  if (selectedObraFilter !== 'TODAS') {
+    printFilterParts.push(`Obra: ${selectedObraFilter}`);
+  } else {
+    printFilterParts.push('Obra: Todas');
+  }
+  if (selectedSoldadorFilter !== 'TODOS') {
+    printFilterParts.push(`Soldador: ${selectedSoldadorFilter}`);
+  } else {
+    printFilterParts.push('Soldadores: Todos');
+  }
+  if (dateFromIso || dateToIso) {
+    printFilterParts.push(
+      `Período: ${dateFromIso ? formatIsoToShortDate(dateFromIso) : '...'} al ${
+        dateToIso ? formatIsoToShortDate(dateToIso) : '...'
+      }`
+    );
+  }
+  if (searchTerm.trim()) {
+    printFilterParts.push(`Búsqueda: "${searchTerm.trim()}"`);
+  }
+
   return (
-    <div className="w-full max-w-6xl mx-auto space-y-5 pb-12">
+    <div className="w-full max-w-6xl mx-auto space-y-5 pb-12 print:max-w-none print:pb-0 print:space-y-3">
+      {/* Dedicated Print Header (only visible when printing / saving as PDF) */}
+      <div className="hidden print:flex items-center justify-between gap-4 border border-slate-300 rounded-lg px-4 py-3 bg-white">
+        <div className="flex items-center gap-3 min-w-0">
+          <CinterLogo className="w-14 h-auto shrink-0" />
+          <div className="min-w-0">
+            <h1 className="text-base font-extrabold text-slate-900 tracking-tight leading-tight">
+              CINTER • Control de Soldadores
+            </h1>
+            <p className="text-xs font-bold text-blue-800 mt-0.5">{printSectionTitle}</p>
+            <p className="text-[10px] text-slate-600 mt-0.5">
+              {printFilterParts.join(' · ')}
+            </p>
+          </div>
+        </div>
+        <div className="text-right shrink-0 text-[10px] text-slate-600 tabular-nums">
+          <div className="font-bold text-slate-800">Resumen PDF</div>
+          <div>
+            Emitido:{' '}
+            {new Date().toLocaleDateString('es-AR', {
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric',
+            })}{' '}
+            {new Date().toLocaleTimeString('es-AR', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </div>
+        </div>
+      </div>
+
       {/* Header */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="print:hidden bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
             <Flame className="w-5 h-5" />
@@ -1090,6 +1192,17 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
 
           <button
             type="button"
+            onClick={handlePrintPdf}
+            disabled={!canPrintCurrentView}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold shadow-xs whitespace-nowrap transition-colors"
+            title="Imprimir o guardar en PDF la sección y vista actual"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Imprimir / PDF</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() =>
               openNewManualModal(
                 selectedSoldadorFilter !== 'TODOS' ? selectedSoldadorFilter : undefined
@@ -1105,7 +1218,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
 
       {/* Pending Welder / Error Assignment Alert */}
       {attentionReports.length > 0 && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2.5 text-xs">
+        <div className="print:hidden bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold text-amber-900">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
@@ -1161,12 +1274,12 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
       )}
 
       {/* 4-KPI Summary Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 print:grid-cols-4 gap-4 print:gap-2.5">
+        <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg p-4 print:p-2.5">
           <div className="text-[11px] font-semibold text-slate-500">
             Soldadores con registros
           </div>
-          <div className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-1 text-2xl print:text-xl font-bold text-slate-900 tabular-nums">
             {kpiTotals.activeWeldersCount}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
@@ -1174,11 +1287,11 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg p-4 print:p-2.5">
           <div className="text-[11px] font-semibold text-slate-500">
             Total unidades evaluadas
           </div>
-          <div className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-1 text-2xl print:text-xl font-bold text-slate-900 tabular-nums">
             {formatWeldUnits(kpiTotals.totalUnidades)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
@@ -1186,11 +1299,11 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg p-4 print:p-2.5">
           <div className="text-[11px] font-semibold text-emerald-700">
             Unidades aprobadas
           </div>
-          <div className="mt-1 text-2xl font-bold text-emerald-700 tabular-nums">
+          <div className="mt-1 text-2xl print:text-xl font-bold text-emerald-700 tabular-nums">
             {formatWeldUnits(kpiTotals.aprobadas)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
@@ -1200,11 +1313,11 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg p-4 print:p-2.5">
           <div className="text-[11px] font-semibold text-red-700">
             Unidades rechazadas
           </div>
-          <div className="mt-1 text-2xl font-bold text-red-700 tabular-nums">
+          <div className="mt-1 text-2xl print:text-xl font-bold text-red-700 tabular-nums">
             {formatWeldUnits(kpiTotals.rechazadas)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
@@ -1214,86 +1327,106 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
       </div>
 
       {/* Filters & Sub-View Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+      <div className="print:hidden bg-white border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Segmented View Switcher */}
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setActiveTab('resumen')}
-              className={`px-3 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
-                activeTab === 'resumen'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+          {/* Left Controls: Display Mode (Lista/Tarjetas) + View Tabs */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div
+              className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg"
+              role="group"
+              aria-label="Formato de visualización"
             >
-              Totales por Soldador
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('por_obra')}
-              className={`px-3 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
-                activeTab === 'por_obra'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              <button
+                type="button"
+                onClick={() => setSummaryViewMode('lista')}
+                title="Ver resumen en tabla"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md font-semibold transition-all whitespace-nowrap ${
+                  summaryViewMode === 'lista'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>Lista</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSummaryViewMode('tarjetas')}
+                title="Ver resumen en tarjetas"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md font-semibold transition-all whitespace-nowrap ${
+                  summaryViewMode === 'tarjetas'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Tarjetas</span>
+              </button>
+            </div>
+
+            <div className="h-5 w-px bg-slate-200 hidden sm:block" aria-hidden="true" />
+
+            {/* Segmented View Switcher */}
+            <div
+              className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg"
+              role="tablist"
+              aria-label="Vista de datos de soldadores"
             >
-              Por Obra ({obraGroupedSummary.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('detalle')}
-              className={`px-3 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
-                activeTab === 'detalle'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Registro Detallado por Fecha ({filteredEntries.length})
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'resumen'}
+                onClick={() => setActiveTab('resumen')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition-all whitespace-nowrap ${
+                  activeTab === 'resumen'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Totales por Soldador</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'por_obra'}
+                onClick={() => setActiveTab('por_obra')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition-all whitespace-nowrap ${
+                  activeTab === 'por_obra'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
+                }`}
+              >
+                <FolderKanban className="w-3.5 h-3.5" />
+                <span>Por Obra ({obraGroupedSummary.length})</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'detalle'}
+                onClick={() => setActiveTab('detalle')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition-all whitespace-nowrap ${
+                  activeTab === 'detalle'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>Por Fecha ({filteredEntries.length})</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {(activeTab === 'resumen' || activeTab === 'por_obra') && (
-              <>
-                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => setSummaryViewMode('lista')}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold transition-colors whitespace-nowrap ${
-                      summaryViewMode === 'lista'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <List className="w-3.5 h-3.5" />
-                    <span>Lista</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSummaryViewMode('tarjetas')}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold transition-colors whitespace-nowrap ${
-                      summaryViewMode === 'tarjetas'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span>Tarjetas</span>
-                  </button>
-                </div>
-
-                {activeTab === 'resumen' && (
-                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50">
-                    <input
-                      type="checkbox"
-                      checked={showAllRosterInSummary}
-                      onChange={(e) => setShowAllRosterInSummary(e.target.checked)}
-                    />
-                    <span>Incluir soldadores sin registros</span>
-                  </label>
-                )}
-              </>
+            {activeTab === 'resumen' && (
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50">
+                <input
+                  type="checkbox"
+                  checked={showAllRosterInSummary}
+                  onChange={(e) => setShowAllRosterInSummary(e.target.checked)}
+                />
+                <span>Incluir soldadores sin registros</span>
+              </label>
             )}
 
             {hasActiveFilters && (
@@ -1411,32 +1544,32 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
               </div>
             </div>
           ) : summaryViewMode === 'lista' ? (
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
+            <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg overflow-hidden print:overflow-visible">
+              <div className="overflow-x-auto print:overflow-visible">
+                <table className="w-full text-left border-collapse text-xs print:text-[10.5px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                      <th className="py-2.5 px-4 w-20">Cuño</th>
-                      <th className="py-2.5 px-4">Soldador</th>
-                      <th className="py-2.5 px-4 text-right">Informes</th>
-                      <th className="py-2.5 px-4 text-right text-emerald-700">Unid. Aprobadas</th>
-                      <th className="py-2.5 px-4 text-right text-red-700">Unid. Rechazadas</th>
-                      <th className="py-2.5 px-4 text-right">Total Unid.</th>
-                      <th className="py-2.5 px-4 text-right">% Rechazo</th>
-                      <th className="py-2.5 px-4">Última Fecha</th>
-                      <th className="py-2.5 px-4 text-right">Acciones</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2 w-20">Cuño</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2">Soldador</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-right">Informes</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-right text-emerald-700">Unid. Aprobadas</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-right text-red-700">Unid. Rechazadas</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-right">Total Unid.</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-right">% Rechazo</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2">Última Fecha</th>
+                      <th className="py-2.5 px-4 text-right print:hidden">Acciones</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {welderSummaryRows.map((row) => (
                       <tr
                         key={row.soldadorLabel}
-                        className="hover:bg-slate-50 transition-colors"
+                        className="hover:bg-slate-50 transition-colors print:break-inside-avoid"
                       >
-                        <td className="py-2.5 px-4 font-mono font-bold text-slate-700 tabular-nums">
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 font-mono font-bold text-slate-700 tabular-nums">
                           {row.cuno || '-'}
                         </td>
-                        <td className="py-2.5 px-4 font-bold text-slate-900">
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 font-bold text-slate-900">
                           <div className="flex items-center gap-2">
                             <span>{row.nombre}</span>
                             {row.hasUnassignedErrors && (
@@ -1446,19 +1579,19 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                             )}
                           </div>
                         </td>
-                        <td className="py-2.5 px-4 text-right text-slate-700 tabular-nums">
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right text-slate-700 tabular-nums">
                           {row.registrosCount}
                         </td>
-                        <td className="py-2.5 px-4 text-right font-bold text-emerald-700 font-mono tabular-nums">
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right font-bold text-emerald-700 font-mono tabular-nums">
                           {formatWeldUnits(row.aprobadas)}
                         </td>
-                        <td className="py-2.5 px-4 text-right font-bold text-red-700 font-mono tabular-nums">
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right font-bold text-red-700 font-mono tabular-nums">
                           {formatWeldUnits(row.rechazadas)}
                         </td>
-                        <td className="py-2.5 px-4 text-right font-extrabold text-slate-900 font-mono tabular-nums">
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right font-extrabold text-slate-900 font-mono tabular-nums">
                           {formatWeldUnits(row.totalUnidades)}
                         </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right font-mono tabular-nums">
                           <span
                             className={
                               row.porcentajeRechazo > 0
@@ -1469,10 +1602,10 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                             {row.porcentajeRechazo}%
                           </span>
                         </td>
-                        <td className="py-2.5 px-4 text-slate-600 tabular-nums whitespace-nowrap">
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-slate-600 tabular-nums whitespace-nowrap">
                           {row.ultimaFecha || '-'}
                         </td>
-                        <td className="py-2.5 px-4">
+                        <td className="py-2.5 px-4 print:hidden">
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               type="button"
@@ -1500,25 +1633,26 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                   </tbody>
                   <tfoot>
                     <tr className="bg-slate-50 border-t border-slate-200 font-bold text-slate-900">
-                      <td className="py-2.5 px-4" colSpan={2}>
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-2" colSpan={2}>
                         Totales ({welderSummaryRows.length} soldadores)
                       </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums">
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right tabular-nums">
                         {filteredEntries.length}
                       </td>
-                      <td className="py-2.5 px-4 text-right text-emerald-700 font-mono tabular-nums">
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right text-emerald-700 font-mono tabular-nums">
                         {formatWeldUnits(kpiTotals.aprobadas)}
                       </td>
-                      <td className="py-2.5 px-4 text-right text-red-700 font-mono tabular-nums">
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right text-red-700 font-mono tabular-nums">
                         {formatWeldUnits(kpiTotals.rechazadas)}
                       </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right font-mono tabular-nums">
                         {formatWeldUnits(kpiTotals.totalUnidades)}
                       </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right font-mono tabular-nums">
                         {kpiTotals.pctRechazo}%
                       </td>
-                      <td colSpan={2}></td>
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-2"></td>
+                      <td className="print:hidden"></td>
                     </tr>
                   </tfoot>
                 </table>
@@ -1526,8 +1660,8 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
             </div>
           ) : (
             /* TARJETAS VIEW */
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div className="space-y-4 print:space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 print:grid-cols-2 gap-4 print:gap-3">
                 {welderSummaryRows.map((row) => {
                   const aprobPct =
                     row.totalUnidades > 0
@@ -1541,7 +1675,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                   return (
                     <div
                       key={row.soldadorLabel}
-                      className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4 hover:border-slate-300 transition-colors"
+                      className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg p-5 print:p-3.5 flex flex-col justify-between gap-4 print:gap-2.5 hover:border-slate-300 transition-colors print:break-inside-avoid"
                     >
                       {/* Card Header */}
                       <div className="flex items-start justify-between gap-3">
@@ -1567,7 +1701,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                         <button
                           type="button"
                           onClick={() => handleRequestDeleteWelder(row.soldadorLabel)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
+                          className="print:hidden p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
                           title={`Eliminar soldador ${row.nombre}`}
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1575,7 +1709,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                       </div>
 
                       {/* Units Grid */}
-                      <div className="pt-3 border-t border-slate-100 grid grid-cols-3 gap-3">
+                      <div className="pt-3 print:pt-2 border-t border-slate-100 grid grid-cols-3 gap-3">
                         <div>
                           <div className="text-[11px] font-semibold text-emerald-700">
                             Aprobadas
@@ -1646,7 +1780,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                       </div>
 
                       {/* Footer Actions */}
-                      <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                      <div className="print:hidden pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
                         <button
                           type="button"
                           onClick={() => openNewManualModal(row.soldadorLabel)}
@@ -1673,7 +1807,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
               </div>
 
               {/* Compact Totals Strip below cards */}
-              <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg px-5 py-3 print:px-3.5 print:py-2 flex flex-wrap items-center justify-between gap-3 text-xs print:break-inside-avoid">
                 <span className="font-bold text-slate-900">
                   Totales ({welderSummaryRows.length} soldadores · {filteredEntries.length} registros)
                 </span>
@@ -1710,23 +1844,34 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
               </p>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-4 print:space-y-3">
               {obraGroupedSummary.map((group) => (
                 <div
                   key={group.obraNombre}
-                  className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+                  className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg overflow-hidden print:overflow-visible"
                 >
                   {/* Obra Header Strip */}
-                  <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center shrink-0">
-                        <Building2 className="w-4 h-4" />
-                      </div>
+                  <div className="px-5 py-3.5 print:px-3.5 print:py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 print:break-after-avoid">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {group.clienteLogo ? (
+                        <div className="h-10 max-w-[116px] min-w-[44px] px-2 py-1 rounded-lg border border-slate-200 bg-white keep-light flex items-center justify-center shrink-0">
+                          <img
+                            src={group.clienteLogo}
+                            alt={`Logo ${group.cliente || group.obraNombre}`}
+                            className="max-h-8 max-w-[100px] object-contain"
+                          />
+                        </div>
+                      ) : (
+                        <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center shrink-0">
+                          <FolderKanban className="w-4 h-4" />
+                        </div>
+                      )}
                       <div className="min-w-0">
                         <h3 className="text-sm font-bold text-slate-900 truncate">
                           Obra {group.obraNombre}
                         </h3>
-                        <p className="text-[11px] text-slate-500 tabular-nums">
+                        <p className="text-[11px] text-slate-500 tabular-nums truncate">
+                          {group.cliente ? `${group.cliente} · ` : ''}
                           {group.welders.length} soldador
                           {group.welders.length === 1 ? '' : 'es'} · {group.registrosCount}{' '}
                           registro{group.registrosCount === 1 ? '' : 's'}
@@ -1757,35 +1902,35 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                   </div>
 
                   {summaryViewMode === 'lista' ? (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse text-xs">
+                    <div className="overflow-x-auto print:overflow-visible">
+                      <table className="w-full text-left border-collapse text-xs print:text-[10.5px]">
                         <thead>
                           <tr className="bg-white border-b border-slate-200 text-slate-600 font-semibold">
-                            <th className="py-2.5 px-4 w-20">Cuño</th>
-                            <th className="py-2.5 px-4">Soldador</th>
-                            <th className="py-2.5 px-4 text-right">Informes</th>
-                            <th className="py-2.5 px-4 text-right text-emerald-700">
+                            <th className="py-2.5 px-4 print:py-1.5 print:px-2 w-20">Cuño</th>
+                            <th className="py-2.5 px-4 print:py-1.5 print:px-2">Soldador</th>
+                            <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-right">Informes</th>
+                            <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-right text-emerald-700">
                               Unid. Aprobadas
                             </th>
-                            <th className="py-2.5 px-4 text-right text-red-700">
+                            <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-right text-red-700">
                               Unid. Rechazadas
                             </th>
-                            <th className="py-2.5 px-4 text-right">Total Unid.</th>
-                            <th className="py-2.5 px-4 text-right">% Rechazo</th>
-                            <th className="py-2.5 px-4">Última Fecha</th>
-                            <th className="py-2.5 px-4 text-right">Acciones</th>
+                            <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-right">Total Unid.</th>
+                            <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-right">% Rechazo</th>
+                            <th className="py-2.5 px-4 print:py-1.5 print:px-2">Última Fecha</th>
+                            <th className="py-2.5 px-4 text-right print:hidden">Acciones</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {group.welders.map((row) => (
                             <tr
                               key={`${group.obraNombre}-${row.soldadorLabel}`}
-                              className="hover:bg-slate-50 transition-colors"
+                              className="hover:bg-slate-50 transition-colors print:break-inside-avoid"
                             >
-                              <td className="py-2.5 px-4 font-mono font-bold text-slate-800 tabular-nums">
+                              <td className="py-2.5 px-4 print:py-1.5 print:px-2 font-mono font-bold text-slate-800 tabular-nums">
                                 {row.cuno || '-'}
                               </td>
-                              <td className="py-2.5 px-4 font-bold text-slate-900">
+                              <td className="py-2.5 px-4 print:py-1.5 print:px-2 font-bold text-slate-900">
                                 <div className="flex items-center gap-2">
                                   <span>{row.nombre}</span>
                                   {row.hasUnassignedErrors && (
@@ -1795,19 +1940,19 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                                   )}
                                 </div>
                               </td>
-                              <td className="py-2.5 px-4 text-right text-slate-700 tabular-nums">
+                              <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right text-slate-700 tabular-nums">
                                 {row.registrosCount}
                               </td>
-                              <td className="py-2.5 px-4 text-right font-bold text-emerald-700 font-mono tabular-nums">
+                              <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right font-bold text-emerald-700 font-mono tabular-nums">
                                 {formatWeldUnits(row.aprobadas)}
                               </td>
-                              <td className="py-2.5 px-4 text-right font-bold text-red-700 font-mono tabular-nums">
+                              <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right font-bold text-red-700 font-mono tabular-nums">
                                 {formatWeldUnits(row.rechazadas)}
                               </td>
-                              <td className="py-2.5 px-4 text-right font-extrabold text-slate-900 font-mono tabular-nums">
+                              <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right font-extrabold text-slate-900 font-mono tabular-nums">
                                 {formatWeldUnits(row.totalUnidades)}
                               </td>
-                              <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right font-mono tabular-nums">
                                 <span
                                   className={
                                     row.porcentajeRechazo > 0
@@ -1818,10 +1963,10 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                                   {row.porcentajeRechazo}%
                                 </span>
                               </td>
-                              <td className="py-2.5 px-4 text-slate-600 tabular-nums whitespace-nowrap">
+                              <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-slate-600 tabular-nums whitespace-nowrap">
                                 {row.ultimaFecha || '-'}
                               </td>
-                              <td className="py-2.5 px-4 text-right">
+                              <td className="py-2.5 px-4 text-right print:hidden">
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1841,7 +1986,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                       </table>
                     </div>
                   ) : (
-                    <div className="p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    <div className="p-4 print:p-3 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 print:grid-cols-2 gap-4 print:gap-3">
                       {group.welders.map((row) => {
                         const aprobPct =
                           row.totalUnidades > 0
@@ -1861,7 +2006,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                         return (
                           <div
                             key={`${group.obraNombre}-${row.soldadorLabel}`}
-                            className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-3.5 hover:border-slate-300 transition-colors"
+                            className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg p-4 print:p-3.5 flex flex-col justify-between gap-3.5 print:gap-2.5 hover:border-slate-300 transition-colors print:break-inside-avoid"
                           >
                             <div className="flex items-start justify-between gap-3">
                               <div className="flex items-center gap-3 min-w-0">
@@ -1885,7 +2030,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                               </div>
                             </div>
 
-                            <div className="pt-2.5 border-t border-slate-100 grid grid-cols-3 gap-3">
+                            <div className="pt-2.5 print:pt-2 border-t border-slate-100 grid grid-cols-3 gap-3">
                               <div>
                                 <div className="text-[11px] font-semibold text-emerald-700">
                                   Aprobadas
@@ -1947,7 +2092,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                               </div>
                             </div>
 
-                            <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                            <div className="print:hidden pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1980,7 +2125,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
               ))}
 
               {/* Compact Grand Totals Strip */}
-              <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg px-5 py-3 print:px-3.5 print:py-2 flex flex-wrap items-center justify-between gap-3 text-xs print:break-inside-avoid">
                 <span className="font-bold text-slate-900">
                   Totales generales ({obraGroupedSummary.length} obra
                   {obraGroupedSummary.length === 1 ? '' : 's'} · {filteredEntries.length}{' '}
@@ -2008,9 +2153,9 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
 
       {/* TAB 2: REGISTRO DETALLADO POR FECHA */}
       {activeTab === 'detalle' && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <>
           {filteredEntries.length === 0 ? (
-            <div className="p-12 text-center space-y-2.5">
+            <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-2.5">
               <p className="text-sm font-bold text-slate-800">
                 No hay registros detallados que coincidan con el filtro
               </p>
@@ -2018,156 +2163,352 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
                 Probá cambiando el filtro de fechas, obra o soldador, o agregá una carga manual.
               </p>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                    <th className="py-2.5 px-4">Fecha</th>
-                    <th className="py-2.5 px-4">Soldador</th>
-                    <th className="py-2.5 px-4">Obra · Pieza (UT)</th>
-                    <th className="py-2.5 px-4 text-center">División</th>
-                    <th className="py-2.5 px-4 text-right text-emerald-700">Aprobadas</th>
-                    <th className="py-2.5 px-4 text-right text-red-700">Rechazadas</th>
-                    <th className="py-2.5 px-4">Origen</th>
-                    <th className="py-2.5 px-4 text-right">Acciones</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredEntries.map((entry) => (
-                    <tr key={entry.key} className="hover:bg-slate-50 transition-colors">
-                      <td className="py-2.5 px-4 font-mono text-slate-700 tabular-nums whitespace-nowrap">
-                        {entry.fecha || '-'}
-                      </td>
-                      <td className="py-2.5 px-4 font-bold text-slate-900">
-                        <div>{entry.nombre}</div>
-                        {entry.cuno && (
-                          <div className="text-[11px] font-normal text-slate-500 font-mono tabular-nums">
-                            Cuño {entry.cuno}
+          ) : summaryViewMode === 'lista' ? (
+            <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg overflow-hidden print:overflow-visible">
+              <div className="overflow-x-auto print:overflow-visible">
+                <table className="w-full text-left border-collapse text-xs print:text-[10px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2">Fecha</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2">Soldador</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2">Obra · Pieza (UT)</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-center">División</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-right text-emerald-700">Aprobadas</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2 text-right text-red-700">Rechazadas</th>
+                      <th className="py-2.5 px-4 print:py-1.5 print:px-2">Origen</th>
+                      <th className="py-2.5 px-4 text-right print:hidden">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredEntries.map((entry) => (
+                      <tr key={entry.key} className="hover:bg-slate-50 transition-colors print:break-inside-avoid">
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                          {entry.fecha || '-'}
+                        </td>
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 font-bold text-slate-900">
+                          <div>{entry.nombre}</div>
+                          {entry.cuno && (
+                            <div className="text-[11px] print:text-[9.5px] font-normal text-slate-500 font-mono tabular-nums">
+                              Cuño {entry.cuno}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2">
+                          <div className="font-semibold text-slate-800">
+                            {entry.obraNombre}
+                            {entry.caratulaLetra ? ` · Car. ${entry.caratulaLetra}` : ''} ·{' '}
+                            <span className="font-bold">{entry.identificacionPieza}</span>
                           </div>
-                        )}
+                          <div className="text-[11px] print:text-[9.5px] text-slate-500">
+                            {entry.ensayoNumero ? `UT Nº ${entry.ensayoNumero}` : 'Sin UT'}
+                            {entry.dictamen ? ` · ${entry.dictamen}` : ''}
+                            {entry.notas ? ` · ${entry.notas}` : ''}
+                          </div>
+                          {entry.hasUnassignedErrors && (
+                            <div className="text-[10.5px] font-bold text-amber-700 mt-0.5">
+                              Atención: hay defectos sin soldador asignado en este informe
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-center text-slate-600 tabular-nums whitespace-nowrap">
+                          {entry.welderCountInPieza > 1
+                            ? `1/${entry.welderCountInPieza} sold.`
+                            : '1/1'}
+                        </td>
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right font-mono font-bold text-emerald-700 tabular-nums">
+                          {formatWeldUnits(entry.aprobadas)}
+                        </td>
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right font-mono font-bold text-red-700 tabular-nums">
+                          {formatWeldUnits(entry.rechazadas)}
+                        </td>
+                        <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-[11px] print:text-[9.5px] text-slate-600 whitespace-nowrap">
+                          {entry.source === 'manual' ? (
+                            <span>Carga manual</span>
+                          ) : (
+                            <div className="flex items-center gap-1">
+                              <span>
+                                {entry.isEdited ? 'Informe (Editado)' : 'Informe UT'}
+                              </span>
+                              {entry.isLockedReport && (
+                                <span title="Planilla aprobada bloqueada">
+                                  <Lock className="w-3 h-3 text-emerald-700" />
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 print:hidden">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {entry.source === 'report' &&
+                              entry.obraId &&
+                              entry.caratulaId &&
+                              entry.piezaId && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openReportEditor({
+                                        obraId: entry.obraId!,
+                                        caratulaId: entry.caratulaId!,
+                                        piezaId: entry.piezaId!,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 hover:border-blue-300 text-slate-700 hover:text-blue-700 font-semibold whitespace-nowrap"
+                                    title="Editar soldadores, división de unidades y asignación de errores"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                    <span>Editar</span>
+                                  </button>
+                                  {entry.obraRef && entry.caratulaRef && entry.piezaRef && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenPieza(
+                                          entry.obraRef!,
+                                          entry.caratulaRef!,
+                                          entry.piezaRef!,
+                                          'cards'
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap"
+                                      title="Abrir planilla del informe"
+                                    >
+                                      <ArrowUpRight className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            {entry.source === 'manual' && entry.manualRecord && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditManualModal(entry.manualRecord!)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 text-slate-700 font-semibold whitespace-nowrap"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  <span>Editar</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDeleteManualRecord(entry.manualRecord!.id)
+                                  }
+                                  className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-red-50 hover:border-red-300 text-red-600"
+                                  title="Eliminar registro manual"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-slate-50 border-t border-slate-200 font-bold text-slate-900">
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-2" colSpan={4}>
+                        Totales ({filteredEntries.length} registro{filteredEntries.length === 1 ? '' : 's'})
                       </td>
-                      <td className="py-2.5 px-4">
-                        <div className="font-semibold text-slate-800">
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right text-emerald-700 font-mono tabular-nums">
+                        {formatWeldUnits(kpiTotals.aprobadas)}
+                      </td>
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-2 text-right text-red-700 font-mono tabular-nums">
+                        {formatWeldUnits(kpiTotals.rechazadas)}
+                      </td>
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-2 font-mono tabular-nums whitespace-nowrap">
+                        Total: {formatWeldUnits(kpiTotals.totalUnidades)} ({kpiTotals.pctRechazo}% rech.)
+                      </td>
+                      <td className="print:hidden"></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          ) : (
+            /* POR FECHA - TARJETAS VIEW */
+            <div className="space-y-4 print:space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 print:grid-cols-2 gap-4 print:gap-3">
+                {filteredEntries.map((entry) => {
+                  const totalEntry = roundWeldUnits(entry.aprobadas + entry.rechazadas);
+                  return (
+                    <div
+                      key={entry.key}
+                      className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg p-4 print:p-3.5 flex flex-col justify-between gap-3 print:gap-2 hover:border-slate-300 transition-colors print:break-inside-avoid"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-300 flex flex-col items-center justify-center shrink-0">
+                            <span className="text-[8.5px] font-bold uppercase tracking-wider text-amber-700 leading-none">
+                              Cuño
+                            </span>
+                            <span className="mt-0.5 text-base font-extrabold font-mono text-slate-900 leading-none tabular-nums">
+                              {entry.cuno || '-'}
+                            </span>
+                          </div>
+                          <div className="min-w-0">
+                            <h4 className="text-sm font-bold text-slate-900 truncate">
+                              {entry.nombre}
+                            </h4>
+                            <p className="mt-0.5 text-[11px] font-mono text-slate-500 tabular-nums">
+                              {entry.fecha || 'Sin fecha'} ·{' '}
+                              {entry.welderCountInPieza > 1
+                                ? `1/${entry.welderCountInPieza} sold.`
+                                : '1/1'}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
+                          {entry.source === 'manual'
+                            ? 'Manual'
+                            : entry.isEdited
+                            ? 'Editado'
+                            : 'Informe UT'}
+                        </span>
+                      </div>
+
+                      <div className="text-xs space-y-0.5">
+                        <div className="font-semibold text-slate-800 truncate">
                           {entry.obraNombre}
                           {entry.caratulaLetra ? ` · Car. ${entry.caratulaLetra}` : ''} ·{' '}
                           <span className="font-bold">{entry.identificacionPieza}</span>
                         </div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-[11px] text-slate-500 truncate">
                           {entry.ensayoNumero ? `UT Nº ${entry.ensayoNumero}` : 'Sin UT'}
                           {entry.dictamen ? ` · ${entry.dictamen}` : ''}
                           {entry.notas ? ` · ${entry.notas}` : ''}
                         </div>
                         {entry.hasUnassignedErrors && (
-                          <div className="text-[10.5px] font-bold text-amber-700 mt-0.5">
-                            Atención: hay defectos sin soldador asignado en este informe
+                          <div className="text-[10.5px] font-bold text-amber-700">
+                            Atención: defectos sin soldador asignado
                           </div>
                         )}
-                      </td>
-                      <td className="py-2.5 px-4 text-center text-slate-600 tabular-nums whitespace-nowrap">
-                        {entry.welderCountInPieza > 1
-                          ? `1/${entry.welderCountInPieza} sold.`
-                          : '1/1'}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono font-bold text-emerald-700 tabular-nums">
-                        {formatWeldUnits(entry.aprobadas)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono font-bold text-red-700 tabular-nums">
-                        {formatWeldUnits(entry.rechazadas)}
-                      </td>
-                      <td className="py-2.5 px-4 text-[11px] text-slate-600 whitespace-nowrap">
-                        {entry.source === 'manual' ? (
-                          <span>Carga manual</span>
-                        ) : (
-                          <div className="flex items-center gap-1">
-                            <span>
-                              {entry.isEdited ? 'Informe (Editado)' : 'Informe UT'}
-                            </span>
-                            {entry.isLockedReport && (
-                              <span title="Planilla aprobada bloqueada">
-                                <Lock className="w-3 h-3 text-emerald-700" />
-                              </span>
-                            )}
+                      </div>
+
+                      <div className="pt-2.5 print:pt-2 border-t border-slate-100 grid grid-cols-3 gap-3">
+                        <div>
+                          <div className="text-[11px] font-semibold text-emerald-700">
+                            Aprobadas
                           </div>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-4">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {entry.source === 'report' &&
-                            entry.obraId &&
-                            entry.caratulaId &&
-                            entry.piezaId && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openReportEditor({
-                                      obraId: entry.obraId!,
-                                      caratulaId: entry.caratulaId!,
-                                      piezaId: entry.piezaId!,
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 hover:border-blue-300 text-slate-700 hover:text-blue-700 font-semibold whitespace-nowrap"
-                                  title="Editar soldadores, división de unidades y asignación de errores"
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                  <span>Editar</span>
-                                </button>
-                                {entry.obraRef && entry.caratulaRef && entry.piezaRef && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onOpenPieza(
-                                        entry.obraRef!,
-                                        entry.caratulaRef!,
-                                        entry.piezaRef!,
-                                        'cards'
-                                      )
-                                    }
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap"
-                                    title="Abrir planilla del informe"
-                                  >
-                                    <ArrowUpRight className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </>
-                            )}
-                          {entry.source === 'manual' && entry.manualRecord && (
+                          <div className="mt-0.5 text-lg font-bold text-emerald-700 font-mono tabular-nums">
+                            {formatWeldUnits(entry.aprobadas)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] font-semibold text-red-700">
+                            Rechazadas
+                          </div>
+                          <div
+                            className={`mt-0.5 text-lg font-bold font-mono tabular-nums ${
+                              entry.rechazadas > 0 ? 'text-red-700' : 'text-slate-500'
+                            }`}
+                          >
+                            {formatWeldUnits(entry.rechazadas)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] font-semibold text-slate-500">
+                            Total unid.
+                          </div>
+                          <div className="mt-0.5 text-lg font-extrabold text-slate-900 font-mono tabular-nums">
+                            {formatWeldUnits(totalEntry)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="print:hidden pt-2 border-t border-slate-100 flex items-center justify-end gap-1.5 text-xs">
+                        {entry.source === 'report' &&
+                          entry.obraId &&
+                          entry.caratulaId &&
+                          entry.piezaId && (
                             <>
                               <button
                                 type="button"
-                                onClick={() => openEditManualModal(entry.manualRecord!)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 text-slate-700 font-semibold whitespace-nowrap"
+                                onClick={() =>
+                                  openReportEditor({
+                                    obraId: entry.obraId!,
+                                    caratulaId: entry.caratulaId!,
+                                    piezaId: entry.piezaId!,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 text-slate-700 font-semibold"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                                 <span>Editar</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleDeleteManualRecord(entry.manualRecord!.id)
-                                }
-                                className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-red-50 hover:border-red-300 text-red-600"
-                                title="Eliminar registro manual"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {entry.obraRef && entry.caratulaRef && entry.piezaRef && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenPieza(
+                                      entry.obraRef!,
+                                      entry.caratulaRef!,
+                                      entry.piezaRef!,
+                                      'cards'
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold"
+                                  title="Abrir planilla del informe"
+                                >
+                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </>
                           )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                        {entry.source === 'manual' && entry.manualRecord && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditManualModal(entry.manualRecord!)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 text-slate-700 font-semibold"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Editar</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteManualRecord(entry.manualRecord!.id)}
+                              className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-red-50 text-red-600"
+                              title="Eliminar registro manual"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Compact Totals Strip below Por Fecha cards */}
+              <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg px-5 py-3 print:px-3.5 print:py-2 flex flex-wrap items-center justify-between gap-3 text-xs print:break-inside-avoid">
+                <span className="font-bold text-slate-900">
+                  Totales ({filteredEntries.length} registro{filteredEntries.length === 1 ? '' : 's'})
+                </span>
+                <div className="flex flex-wrap items-center gap-5 font-mono tabular-nums">
+                  <span className="text-emerald-700 font-bold">
+                    Aprobadas: {formatWeldUnits(kpiTotals.aprobadas)}
+                  </span>
+                  <span className="text-red-700 font-bold">
+                    Rechazadas: {formatWeldUnits(kpiTotals.rechazadas)}
+                  </span>
+                  <span className="text-slate-900 font-extrabold">
+                    Total: {formatWeldUnits(kpiTotals.totalUnidades)}
+                  </span>
+                  <span className="text-slate-600 font-semibold">
+                    Rechazo: {kpiTotals.pctRechazo}%
+                  </span>
+                </div>
+              </div>
             </div>
           )}
-        </div>
+        </>
       )}
 
       {/* MODAL 1: EDITAR INFORME / ASIGNAR SOLDADORES Y ERRORES */}
       {reportDraft && draftSimulation && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+        <div className="print:hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
           <div className="bg-white border border-slate-200 rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden text-xs">
             <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
               <div>
@@ -2454,7 +2795,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
 
       {/* MODAL 2: REGISTRO MANUAL */}
       {isManualModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+        <div className="print:hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
           <form
             onSubmit={handleSaveManualRecord}
             className="bg-white border border-slate-200 rounded-xl shadow-2xl max-w-lg w-full overflow-hidden text-xs"
@@ -2634,7 +2975,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
 
       {/* MODAL 3: PADRÓN DE SOLDADORES (AGREGAR Y ELIMINAR CUALQUIER SOLDADOR) */}
       {isRosterModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+        <div className="print:hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
           <div className="bg-white border border-slate-200 rounded-xl shadow-2xl max-w-lg w-full max-h-[85vh] flex flex-col overflow-hidden text-xs">
             <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
               <div>
@@ -2752,7 +3093,7 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
 
       {/* MODAL 4: CONFIRMAR ELIMINACIÓN DE SOLDADOR CON REGISTROS */}
       {deleteWelderTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+        <div className="print:hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
           <div className="bg-white border border-slate-200 rounded-xl shadow-2xl max-w-md w-full overflow-hidden text-xs">
             <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
               <h3 className="font-bold text-sm text-slate-900">

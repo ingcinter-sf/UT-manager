@@ -10,8 +10,6 @@ import {
   HardDriveDownload,
   HardDriveUpload,
   LayoutGrid,
-  Eye,
-  Columns,
   Sun,
   Moon,
   Flame,
@@ -147,7 +145,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </div>
         </div>
 
-        {/* Center: Fixed Navigation Modes */}
+        {/* Center: 3 Main Navigation Sections */}
         <div className="flex flex-wrap items-center bg-slate-800 p-0.5 rounded-xl border border-slate-700 text-xs shadow-inner gap-0.5">
           <button
             type="button"
@@ -164,6 +162,19 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
           <button
             type="button"
+            onClick={() => setAppMode('cards')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
+              isEditingReport
+                ? 'bg-blue-600 text-white shadow'
+                : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>Carga UT</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setAppMode('soldadores')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
               appMode === 'soldadores'
@@ -173,47 +184,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           >
             <Flame className="w-3.5 h-3.5" />
             <span>Soldadores</span>
-          </button>
-
-          <div className="h-4 w-px bg-slate-700 mx-0.5" aria-hidden="true" />
-
-          <button
-            type="button"
-            onClick={() => setAppMode('cards')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
-              appMode === 'cards'
-                ? 'bg-blue-600 text-white shadow'
-                : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
-            }`}
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            <span>Tarjetas</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAppMode('preview')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
-              appMode === 'preview'
-                ? 'bg-blue-600 text-white shadow'
-                : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span>Vista Informe</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAppMode('split')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
-              appMode === 'split'
-                ? 'bg-blue-600 text-white shadow'
-                : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
-            }`}
-          >
-            <Columns className="w-3.5 h-3.5" />
-            <span>Dividida</span>
           </button>
         </div>
 
