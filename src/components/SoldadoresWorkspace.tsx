@@ -1274,12 +1274,12 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
       )}
 
       {/* 4-KPI Summary Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 print:grid-cols-4 gap-4 print:gap-2.5">
-        <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg p-4 print:p-2.5">
+      <div className="print:hidden grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-[11px] font-semibold text-slate-500">
             Soldadores con registros
           </div>
-          <div className="mt-1 text-2xl print:text-xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">
             {kpiTotals.activeWeldersCount}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
@@ -1287,11 +1287,11 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg p-4 print:p-2.5">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-[11px] font-semibold text-slate-500">
             Total unidades evaluadas
           </div>
-          <div className="mt-1 text-2xl print:text-xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">
             {formatWeldUnits(kpiTotals.totalUnidades)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
@@ -1299,11 +1299,11 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg p-4 print:p-2.5">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-[11px] font-semibold text-emerald-700">
             Unidades aprobadas
           </div>
-          <div className="mt-1 text-2xl print:text-xl font-bold text-emerald-700 tabular-nums">
+          <div className="mt-1 text-2xl font-bold text-emerald-700 tabular-nums">
             {formatWeldUnits(kpiTotals.aprobadas)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
@@ -1313,11 +1313,11 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 print:border-slate-300 rounded-xl print:rounded-lg p-4 print:p-2.5">
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-[11px] font-semibold text-red-700">
             Unidades rechazadas
           </div>
-          <div className="mt-1 text-2xl print:text-xl font-bold text-red-700 tabular-nums">
+          <div className="mt-1 text-2xl font-bold text-red-700 tabular-nums">
             {formatWeldUnits(kpiTotals.rechazadas)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
