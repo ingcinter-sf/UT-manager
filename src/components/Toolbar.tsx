@@ -128,7 +128,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const isEditingReport = appMode !== 'obras' && appMode !== 'soldadores';
 
   return (
-    <header className="no-print bg-slate-900 text-white shadow-md border-b border-slate-800 sticky top-0 z-40">
+    <header className="no-print bg-slate-900 text-white shadow-md border-b border-slate-800">
       <div className="max-w-7xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
         {/* Brand */}
         <div className="flex items-center gap-3">

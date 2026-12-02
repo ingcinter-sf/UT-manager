@@ -1501,34 +1501,25 @@ export default function App() {
 
   return (
     <div className="app-shell min-h-screen bg-slate-200/90 print:bg-white print:min-h-0 flex flex-col font-sans selection:bg-blue-200 dark:selection:bg-blue-800">
-      {/* Top Main Navigation Bar */}
-      <Toolbar
-        appMode={appMode}
-        setAppMode={handleSetAppMode}
-        onGoToAllObras={handleGoToAllObras}
-        onGoToCargaUt={handleGoToCargaUt}
-        onPrint={handlePrint}
-        onExportFullBackup={handleExportFullBackup}
-        onImportFullBackup={handleImportFullBackup}
-        onExportJson={handleExportJson}
-        onImportJson={handleImportJson}
-        onOpenPdfComparison={() => setShowOriginalPdfModal(true)}
-        onUploadCroquis={handleUploadCroquis}
-        isReportLocked={isReportLocked}
-        isDarkMode={isDarkMode}
-        onToggleDarkMode={() => setIsDarkMode((prev) => !prev)}
-      />
+      {/* Unified Sticky Top Shell (Main Toolbar + Carga UT Context Bar) */}
+      <div className="no-print sticky top-0 z-40 w-full">
+        <Toolbar
+          appMode={appMode}
+          setAppMode={handleSetAppMode}
+          onGoToAllObras={handleGoToAllObras}
+          onGoToCargaUt={handleGoToCargaUt}
+          onPrint={handlePrint}
+          onExportFullBackup={handleExportFullBackup}
+          onImportFullBackup={handleImportFullBackup}
+          onExportJson={handleExportJson}
+          onImportJson={handleImportJson}
+          onOpenPdfComparison={() => setShowOriginalPdfModal(true)}
+          onUploadCroquis={handleUploadCroquis}
+          isReportLocked={isReportLocked}
+          isDarkMode={isDarkMode}
+          onToggleDarkMode={() => setIsDarkMode((prev) => !prev)}
+        />
 
-      {/* Toast Alert */}
-      {toastMessage && (
-        <div className="no-print fixed bottom-6 right-6 z-50 bg-slate-900 text-white text-xs px-4 py-2.5 rounded-lg shadow-xl border border-slate-700 flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-200">
-          <CheckCircle className="w-4 h-4 text-emerald-400" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
-
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl mx-auto w-full p-4 md:p-6 print:p-0 print:m-0 print:max-w-none print:w-full print:block flex flex-col items-center">
         {/* Active Report Navigation, Sub-mode Switcher & Continuous Piece Flow Bar */}
         {appMode !== 'obras' && appMode !== 'soldadores' && (() => {
           const prevPieza =
@@ -1566,226 +1557,246 @@ export default function App() {
               : 'bg-slate-100 text-slate-600 border-slate-300';
 
           return (
-            <div
-              className={`no-print w-full ${
-                appMode === 'split' ? 'max-w-7xl' : 'max-w-5xl'
-              } mb-4 bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-xs space-y-2.5 text-xs`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                {/* Left: Breadcrumb + Live Status + Auto-saved */}
-                <div className="flex flex-wrap items-center gap-2 text-slate-600 min-w-0">
-                  {activePiezaCtx ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedObraId(activePiezaCtx.ctxObra.id);
-                          setSelectedCaratulaId(null);
-                          handleSetAppMode('obras');
-                        }}
-                        className="font-bold text-slate-900 hover:text-blue-700 hover:underline"
+            <div className="w-full bg-slate-200/95 dark:bg-[#0b1120]/95 backdrop-blur-sm border-b border-slate-300/80 dark:border-slate-800/90 shadow-xs">
+              <div className="max-w-7xl mx-auto w-full px-4 md:px-6 py-2.5 md:py-3 flex justify-center">
+                <div
+                  className={`w-full ${
+                    appMode === 'split' ? 'max-w-7xl' : 'max-w-5xl'
+                  } bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-xs space-y-2.5 text-xs`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    {/* Left: Breadcrumb + Live Status + Auto-saved */}
+                    <div className="flex flex-wrap items-center gap-2 text-slate-600 min-w-0">
+                      {activePiezaCtx ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedObraId(activePiezaCtx.ctxObra.id);
+                              setSelectedCaratulaId(null);
+                              handleSetAppMode('obras');
+                            }}
+                            className="font-bold text-slate-900 hover:text-blue-700 hover:underline"
+                          >
+                            {activePiezaCtx.ctxObra.nombre}
+                          </button>
+                          <span aria-hidden="true">/</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedObraId(activePiezaCtx.ctxObra.id);
+                              setSelectedCaratulaId(activePiezaCtx.ctxCaratula.id);
+                              handleSetAppMode('obras');
+                            }}
+                            className="hover:text-blue-700 hover:underline font-medium"
+                          >
+                            Carátula {activePiezaCtx.ctxCaratula.letra}
+                          </button>
+                          <span aria-hidden="true">/</span>
+                          <span className="font-bold text-blue-700">
+                            {activePiezaCtx.ctxPieza.identificacion} (UT Nº{' '}
+                            {report.ensayoNumero || activePiezaCtx.ctxPieza.ensayoNumero || '-'})
+                          </span>
+                        </>
+                      ) : (
+                        <span className="font-bold text-slate-800">
+                          {report.obra || 'Obra'} · {report.identificacionPieza || 'Planilla libre'} (UT Nº{' '}
+                          {report.ensayoNumero || '-'})
+                        </span>
+                      )}
+
+                      <span
+                        className={`px-2 py-0.5 rounded border text-[10.5px] font-bold uppercase ${statusBadgeClass}`}
                       >
-                        {activePiezaCtx.ctxObra.nombre}
-                      </button>
-                      <span aria-hidden="true">/</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedObraId(activePiezaCtx.ctxObra.id);
-                          setSelectedCaratulaId(activePiezaCtx.ctxCaratula.id);
-                          handleSetAppMode('obras');
-                        }}
-                        className="hover:text-blue-700 hover:underline font-medium"
-                      >
-                        Carátula {activePiezaCtx.ctxCaratula.letra}
-                      </button>
-                      <span aria-hidden="true">/</span>
-                      <span className="font-bold text-blue-700">
-                        {activePiezaCtx.ctxPieza.identificacion} (UT Nº{' '}
-                        {report.ensayoNumero || activePiezaCtx.ctxPieza.ensayoNumero || '-'})
+                        {statusLabel}
                       </span>
-                    </>
-                  ) : (
-                    <span className="font-bold text-slate-800">
-                      {report.obra || 'Obra'} · {report.identificacionPieza || 'Planilla libre'} (UT Nº{' '}
-                      {report.ensayoNumero || '-'})
-                    </span>
-                  )}
 
-                  <span
-                    className={`px-2 py-0.5 rounded border text-[10.5px] font-bold uppercase ${statusBadgeClass}`}
-                  >
-                    {statusLabel}
-                  </span>
+                      <span className="hidden sm:inline-flex items-center gap-1 text-[10.5px] text-emerald-700 font-medium">
+                        <CheckCircle className="w-3 h-3" />
+                        <span>Guardado automático</span>
+                      </span>
+                    </div>
 
-                  <span className="hidden sm:inline-flex items-center gap-1 text-[10.5px] text-emerald-700 font-medium">
-                    <CheckCircle className="w-3 h-3" />
-                    <span>Guardado automático</span>
-                  </span>
-                </div>
-
-                {isReportApproved && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    {isReportLocked ? (
-                      <>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10.5px] font-bold">
-                          <Lock className="w-3 h-3" />
-                          <span>Planilla bloqueada (Aprobado definitivo)</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsApprovedEditUnlocked(true);
-                            showToast('Edición habilitada temporalmente para esta pieza aprobada');
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold transition-colors whitespace-nowrap"
-                          title="Habilitar edición excepcional sobre una pieza con aprobado definitivo"
-                        >
-                          <Unlock className="w-3.5 h-3.5" />
-                          <span>Desbloquear edición</span>
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-bold">
-                          <Unlock className="w-3 h-3" />
-                          <span>Edición habilitada</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsApprovedEditUnlocked(false);
-                            showToast('Planilla bloqueada nuevamente (Aprobado definitivo)');
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold transition-colors whitespace-nowrap"
-                          title="Proteger esta planilla contra modificaciones accidentales"
-                        >
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>Bloquear planilla</span>
-                        </button>
-                      </>
+                    {isReportApproved && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        {isReportLocked ? (
+                          <>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10.5px] font-bold">
+                              <Lock className="w-3 h-3" />
+                              <span>Planilla bloqueada (Aprobado definitivo)</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsApprovedEditUnlocked(true);
+                                showToast('Edición habilitada temporalmente para esta pieza aprobada');
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold transition-colors whitespace-nowrap"
+                              title="Habilitar edición excepcional sobre una pieza con aprobado definitivo"
+                            >
+                              <Unlock className="w-3.5 h-3.5" />
+                              <span>Desbloquear edición</span>
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-bold">
+                              <Unlock className="w-3 h-3" />
+                              <span>Edición habilitada</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsApprovedEditUnlocked(false);
+                                showToast('Planilla bloqueada nuevamente (Aprobado definitivo)');
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold transition-colors whitespace-nowrap"
+                              title="Proteger esta planilla contra modificaciones accidentales"
+                            >
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>Bloquear planilla</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
                     )}
                   </div>
-                )}
-              </div>
 
-              {/* Carga UT Sub-Views & Continuous Piece Navigation Row */}
-              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100">
-                {/* Left: Sub-views inside Carga UT */}
-                <div
-                  className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg"
-                  role="tablist"
-                  aria-label="Vistas de Carga UT"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={appMode === 'cards'}
-                    onClick={() => handleSetAppMode('cards')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition-all whitespace-nowrap ${
-                      appMode === 'cards'
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
-                    }`}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span>Tarjetas</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={appMode === 'preview'}
-                    onClick={() => handleSetAppMode('preview')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition-all whitespace-nowrap ${
-                      appMode === 'preview'
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
-                    }`}
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>Vista Informe</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={appMode === 'split'}
-                    onClick={() => handleSetAppMode('split')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition-all whitespace-nowrap ${
-                      appMode === 'split'
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
-                    }`}
-                  >
-                    <Columns className="w-3.5 h-3.5" />
-                    <span>Vista Dividida</span>
-                  </button>
-                </div>
-
-                {/* Right: Continuous Piece Navigation */}
-                {activePiezaCtx && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedObraId(activePiezaCtx.ctxObra.id);
-                        setSelectedCaratulaId(activePiezaCtx.ctxCaratula.id);
-                        handleSetAppMode('obras');
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap"
+                  {/* Carga UT Sub-Views & Continuous Piece Navigation Row */}
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100">
+                    {/* Left: Sub-views inside Carga UT */}
+                    <div
+                      className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg"
+                      role="tablist"
+                      aria-label="Vistas de Carga UT"
                     >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>Volver a Lista de Piezas</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!prevPieza}
-                      onClick={() =>
-                        prevPieza &&
-                        handleOpenPieza(
-                          activePiezaCtx.ctxObra,
-                          activePiezaCtx.ctxCaratula,
-                          prevPieza,
-                          appMode === 'preview' ? 'preview' : 'cards'
-                        )
-                      }
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold whitespace-nowrap"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>Anterior</span>
-                    </button>
-
-                    {nextTargetPieza && (
                       <button
                         type="button"
-                        onClick={() =>
-                          handleOpenPieza(
-                            activePiezaCtx.ctxObra,
-                            activePiezaCtx.ctxCaratula,
-                            nextTargetPieza,
-                            appMode === 'preview' ? 'preview' : 'cards'
-                          )
-                        }
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap text-white ${
-                          isNextPending
-                            ? 'bg-blue-600 hover:bg-blue-700'
-                            : 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 dark:border dark:border-slate-600'
+                        role="tab"
+                        aria-selected={appMode === 'cards'}
+                        onClick={() => handleSetAppMode('cards')}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition-all whitespace-nowrap ${
+                          appMode === 'cards'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                         }`}
                       >
-                        <span>
-                          {isNextPending
-                            ? `Siguiente pendiente: ${nextTargetPieza.identificacion}`
-                            : `Siguiente: ${nextTargetPieza.identificacion}`}
-                        </span>
-                        <ArrowRight className="w-3.5 h-3.5" />
+                        <LayoutGrid className="w-3.5 h-3.5" />
+                        <span>Tarjetas</span>
                       </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={appMode === 'preview'}
+                        onClick={() => handleSetAppMode('preview')}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition-all whitespace-nowrap ${
+                          appMode === 'preview'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
+                        }`}
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Vista Informe</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={appMode === 'split'}
+                        onClick={() => handleSetAppMode('split')}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-bold transition-all whitespace-nowrap ${
+                          appMode === 'split'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
+                        }`}
+                      >
+                        <Columns className="w-3.5 h-3.5" />
+                        <span>Vista Dividida</span>
+                      </button>
+                    </div>
+
+                    {/* Right: Continuous Piece Navigation */}
+                    {activePiezaCtx && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedObraId(activePiezaCtx.ctxObra.id);
+                            setSelectedCaratulaId(activePiezaCtx.ctxCaratula.id);
+                            handleSetAppMode('obras');
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold whitespace-nowrap"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>Volver a Lista de Piezas</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={!prevPieza}
+                          onClick={() =>
+                            prevPieza &&
+                            handleOpenPieza(
+                              activePiezaCtx.ctxObra,
+                              activePiezaCtx.ctxCaratula,
+                              prevPieza,
+                              appMode === 'preview' ? 'preview' : 'cards'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 font-semibold whitespace-nowrap"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>Anterior</span>
+                        </button>
+
+                        {nextTargetPieza && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenPieza(
+                                activePiezaCtx.ctxObra,
+                                activePiezaCtx.ctxCaratula,
+                                nextTargetPieza,
+                                appMode === 'preview' ? 'preview' : 'cards'
+                              )
+                            }
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap text-white ${
+                              isNextPending
+                                ? 'bg-blue-600 hover:bg-blue-700'
+                                : 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 dark:border dark:border-slate-600'
+                            }`}
+                          >
+                            <span>
+                              {isNextPending
+                                ? `Siguiente pendiente: ${nextTargetPieza.identificacion}`
+                                : `Siguiente: ${nextTargetPieza.identificacion}`}
+                            </span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
-                )}
+                </div>
               </div>
             </div>
           );
         })()}
+      </div>
+
+      {/* Toast Alert */}
+      {toastMessage && (
+        <div className="no-print fixed bottom-6 right-6 z-50 bg-slate-900 text-white text-xs px-4 py-2.5 rounded-lg shadow-xl border border-slate-700 flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-200">
+          <CheckCircle className="w-4 h-4 text-emerald-400" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <main
+        className={`flex-1 max-w-7xl mx-auto w-full px-4 pb-4 md:px-6 md:pb-6 ${
+          appMode !== 'obras' && appMode !== 'soldadores' ? 'pt-3 md:pt-4' : 'pt-4 md:pt-6'
+        } print:p-0 print:m-0 print:max-w-none print:w-full print:block flex flex-col items-center`}
+      >
 
         {/* MODE 0: OBRAS, CARÁTULAS Y PIEZAS */}
         {appMode === 'obras' && !batchExportTarget && (
@@ -2055,7 +2066,7 @@ export default function App() {
         {appMode === 'split' && (
           <div className="w-full grid grid-cols-12 gap-6 items-start print:hidden">
             {/* Left Column: Cards */}
-            <div className="col-span-12 lg:col-span-6 h-[calc(100vh-140px)] overflow-y-auto pr-2">
+            <div className="col-span-12 lg:col-span-6 lg:h-[calc(100vh-215px)] lg:overflow-y-auto lg:pr-2">
               <CardsEditor
                 data={report}
                 onChange={updateReport}
@@ -2070,7 +2081,7 @@ export default function App() {
             </div>
 
             {/* Right Column: Live Document Preview */}
-            <div className="col-span-12 lg:col-span-6 h-[calc(100vh-140px)] overflow-y-auto flex flex-col items-center bg-slate-300/60 p-4 rounded-2xl border border-slate-300">
+            <div className="col-span-12 lg:col-span-6 lg:h-[calc(100vh-215px)] lg:overflow-y-auto flex flex-col items-center bg-slate-300/60 p-4 rounded-2xl border border-slate-300">
               <div className="w-full flex items-center justify-between mb-3 bg-white p-2 px-3 rounded-lg border border-slate-300 text-xs">
                 <span className="font-bold text-slate-800">Vista Previa en Vivo (A4 Oficial)</span>
                 <div className="flex gap-1">
