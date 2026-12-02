@@ -1499,6 +1499,148 @@ export default function App() {
       })()
     : null;
 
+  const activeCaratulaFlow = activePiezaCtx
+    ? (() => {
+        const piezasList = activePiezaCtx.ctxCaratula.piezas;
+        const idx = activePiezaCtx.ctxPiezaIndex;
+        const prevPieza = idx > 0 ? piezasList[idx - 1] : undefined;
+
+        let copySourcePieza: PiezaItem | undefined;
+        for (let i = idx - 1; i >= 0; i--) {
+          if (piezasList[i]?.reportData) {
+            copySourcePieza = piezasList[i];
+            break;
+          }
+        }
+
+        const nextPendingPieza =
+          piezasList.find(
+            (p, pIdx) => pIdx > idx && !p.reportData?.resultadoEnsayo
+          ) ||
+          piezasList.find(
+            (p, pIdx) => pIdx < idx && !p.reportData?.resultadoEnsayo
+          );
+
+        const nextSequentialPieza =
+          idx >= 0 && idx + 1 < piezasList.length ? piezasList[idx + 1] : undefined;
+
+        const nextTargetPieza = nextPendingPieza || nextSequentialPieza;
+        const isNextPending = Boolean(nextPendingPieza);
+
+        const evaluated = piezasList.filter((p) =>
+          Boolean(p.reportData?.resultadoEnsayo)
+        ).length;
+        const approved = piezasList.filter(
+          (p) => p.reportData?.resultadoEnsayo === 'APROBADO'
+        ).length;
+
+        return {
+          prevPieza,
+          copySourcePieza,
+          nextTargetPieza,
+          isNextPending,
+          caratulaProgress: {
+            evaluated,
+            total: piezasList.length,
+            approved,
+            caratulaLetra: activePiezaCtx.ctxCaratula.letra,
+            obraNombre: activePiezaCtx.ctxObra.nombre,
+          },
+        };
+      })()
+    : null;
+
+  const handleCopyFromPreviousPieza = (sourcePieza: PiezaItem) => {
+    if (isReportLocked || !sourcePieza.reportData) return;
+    const src = sourcePieza.reportData;
+    const nextExtra = src.detallesExtra
+      ? Object.fromEntries(
+          Object.entries(src.detallesExtra).map(([k, z]) => [
+            k,
+            {
+              espesor: z.espesor || '',
+              longSold: z.longSold || '',
+              status: 'VACIO' as const,
+            },
+          ])
+        )
+      : undefined;
+
+    updateReport({
+      instrumento: src.instrumento,
+      instrumentoOtroNombre: src.instrumentoOtroNombre,
+      rangoAplicado: src.rangoAplicado,
+      gananciaReferencia: src.gananciaReferencia,
+      correccionTransferencia: src.correccionTransferencia,
+      gananciaBarrido: src.gananciaBarrido,
+      gananciaExploracion: src.gananciaExploracion,
+      soldadoresInvolucrados: src.soldadoresInvolucrados
+        ? [...src.soldadoresInvolucrados]
+        : [],
+      soldadorCuno: src.soldadorCuno,
+      operadorMSRSA: src.operadorMSRSA,
+      cordonesSoldaduraPC: src.cordonesSoldaduraPC,
+      empalmeATope: src.empalmeATope,
+      espesoresEvaluados: src.espesoresEvaluados,
+      palpadorNormalEvaluacion: src.palpadorNormalEvaluacion,
+      numeroDetalles: src.numeroDetalles,
+      detallesActivos: src.detallesActivos ? [...src.detallesActivos] : undefined,
+      detalleAEspesor: src.detalleAEspesor,
+      detalleAStatus: 'VACIO',
+      detalleALongSold: src.detalleALongSold,
+      detalleBEspesor: src.detalleBEspesor,
+      detalleBStatus: 'VACIO',
+      detalleBLongSold: src.detalleBLongSold,
+      detalleCEspesor: src.detalleCEspesor,
+      detalleCStatus: 'VACIO',
+      detalleCLongSold: src.detalleCLongSold,
+      detalleDEspesor: src.detalleDEspesor,
+      detalleDStatus: 'VACIO',
+      detalleDLongSold: src.detalleDLongSold,
+      detallesExtra: nextExtra,
+      espesorAla: src.espesorAla,
+      espesorPlaca: src.espesorPlaca,
+      sumatoriaLongitudSoldadura: src.sumatoriaLongitudSoldadura,
+      responsableNombre: src.responsableNombre,
+      responsableNivel: src.responsableNivel,
+      responsableCertificacion: src.responsableCertificacion,
+      responsableFirma: src.responsableFirma,
+      showResponsableStamp: src.showResponsableStamp,
+      soldadoresUnidadesEditadas: undefined,
+    });
+    showToast(
+      `Configuración técnica copiada de ${sourcePieza.identificacion} (equipo, soldadores y espesores)`
+    );
+  };
+
+  const prevPieceCopyInfo =
+    activeCaratulaFlow?.copySourcePieza && !isReportLocked
+      ? {
+          label: activeCaratulaFlow.copySourcePieza.identificacion,
+          onCopy: () =>
+            activeCaratulaFlow.copySourcePieza &&
+            handleCopyFromPreviousPieza(activeCaratulaFlow.copySourcePieza),
+        }
+      : undefined;
+
+  const nextPieceInfo =
+    activePiezaCtx && activeCaratulaFlow?.nextTargetPieza
+      ? {
+          label: activeCaratulaFlow.isNextPending
+            ? `Siguiente pendiente: ${activeCaratulaFlow.nextTargetPieza.identificacion}`
+            : `Siguiente: ${activeCaratulaFlow.nextTargetPieza.identificacion}`,
+          isPending: activeCaratulaFlow.isNextPending,
+          onGo: () =>
+            activeCaratulaFlow.nextTargetPieza &&
+            handleOpenPieza(
+              activePiezaCtx.ctxObra,
+              activePiezaCtx.ctxCaratula,
+              activeCaratulaFlow.nextTargetPieza,
+              appMode === 'preview' ? 'preview' : 'cards'
+            ),
+        }
+      : undefined;
+
   return (
     <div className="app-shell min-h-screen bg-slate-200/90 print:bg-white print:min-h-0 flex flex-col font-sans selection:bg-blue-200 dark:selection:bg-blue-800">
       {/* Unified Sticky Top Shell (Main Toolbar + Carga UT Context Bar) */}
@@ -1522,29 +1664,9 @@ export default function App() {
 
         {/* Active Report Navigation, Sub-mode Switcher & Continuous Piece Flow Bar */}
         {appMode !== 'obras' && appMode !== 'soldadores' && (() => {
-          const prevPieza =
-            activePiezaCtx && activePiezaCtx.ctxPiezaIndex > 0
-              ? activePiezaCtx.ctxCaratula.piezas[activePiezaCtx.ctxPiezaIndex - 1]
-              : undefined;
-
-          const nextPendingPieza = activePiezaCtx
-            ? activePiezaCtx.ctxCaratula.piezas.find(
-                (p, idx) =>
-                  idx > activePiezaCtx.ctxPiezaIndex && !p.reportData?.resultadoEnsayo
-              ) ||
-              activePiezaCtx.ctxCaratula.piezas.find(
-                (p, idx) =>
-                  idx < activePiezaCtx.ctxPiezaIndex && !p.reportData?.resultadoEnsayo
-              )
-            : undefined;
-
-          const nextSequentialPieza =
-            activePiezaCtx && activePiezaCtx.ctxPiezaIndex >= 0
-              ? activePiezaCtx.ctxCaratula.piezas[activePiezaCtx.ctxPiezaIndex + 1]
-              : undefined;
-
-          const nextTargetPieza = nextPendingPieza || nextSequentialPieza;
-          const isNextPending = Boolean(nextPendingPieza);
+          const prevPieza = activeCaratulaFlow?.prevPieza;
+          const nextTargetPieza = activeCaratulaFlow?.nextTargetPieza;
+          const isNextPending = Boolean(activeCaratulaFlow?.isNextPending);
 
           const statusLabel = report.resultadoEnsayo || 'PENDIENTE';
           const statusBadgeClass =
@@ -1558,11 +1680,11 @@ export default function App() {
 
           return (
             <div className="w-full bg-slate-200/95 dark:bg-[#0b1120]/95 backdrop-blur-sm border-b border-slate-300/80 dark:border-slate-800/90 shadow-xs">
-              <div className="max-w-7xl mx-auto w-full px-4 md:px-6 py-2.5 md:py-3 flex justify-center">
+              <div className="max-w-7xl mx-auto w-full px-3 py-2 sm:px-4 md:px-6 sm:py-2.5 md:py-3 flex justify-center">
                 <div
                   className={`w-full ${
                     appMode === 'split' ? 'max-w-7xl' : 'max-w-5xl'
-                  } bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-xs space-y-2.5 text-xs`}
+                  } bg-white border border-slate-200 rounded-xl px-3 py-2 sm:px-4 sm:py-2.5 shadow-xs space-y-2 sm:space-y-2.5 text-xs`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
                     {/* Left: Breadcrumb + Live Status + Auto-saved */}
@@ -1965,6 +2087,9 @@ export default function App() {
               customSoldadores={customSoldadores}
               removedSoldadores={removedSoldadores}
               onAddCustomSoldador={handleAddCustomSoldador}
+              caratulaProgress={activeCaratulaFlow?.caratulaProgress}
+              prevPieceCopyInfo={prevPieceCopyInfo}
+              nextPieceInfo={nextPieceInfo}
             />
           </div>
         )}
@@ -2077,6 +2202,9 @@ export default function App() {
                 customSoldadores={customSoldadores}
                 removedSoldadores={removedSoldadores}
                 onAddCustomSoldador={handleAddCustomSoldador}
+                caratulaProgress={activeCaratulaFlow?.caratulaProgress}
+                prevPieceCopyInfo={prevPieceCopyInfo}
+                nextPieceInfo={nextPieceInfo}
               />
             </div>
 

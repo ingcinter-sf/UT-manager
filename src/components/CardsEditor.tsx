@@ -46,6 +46,9 @@ import {
   Upload,
   Search,
   RotateCcw,
+  Copy,
+  ArrowRight,
+  Info,
 } from 'lucide-react';
 
 interface CardsEditorProps {
@@ -58,6 +61,22 @@ interface CardsEditorProps {
   customSoldadores?: SoldadorOption[];
   removedSoldadores?: string[];
   onAddCustomSoldador?: (s: SoldadorOption) => void;
+  caratulaProgress?: {
+    evaluated: number;
+    total: number;
+    approved: number;
+    caratulaLetra?: string;
+    obraNombre?: string;
+  };
+  prevPieceCopyInfo?: {
+    label: string;
+    onCopy: () => void;
+  };
+  nextPieceInfo?: {
+    label: string;
+    isPending: boolean;
+    onGo: () => void;
+  };
 }
 
 interface DetailCardControlProps {
@@ -173,6 +192,9 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
   customSoldadores = [],
   removedSoldadores = [],
   onAddCustomSoldador,
+  caratulaProgress,
+  prevPieceCopyInfo,
+  nextPieceInfo,
 }) => {
   const handleGainChange = (
     field: 'gananciaReferencia' | 'correccionTransferencia' | 'gananciaBarrido',
@@ -691,51 +713,239 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
     onChange({ tablaRegistro: normalized });
   };
 
+  type CardTrafficStatus = 'ok' | 'warn' | 'alert';
+
+  const hasHeaderComplete =
+    Boolean(data.obra.trim()) &&
+    Boolean(data.caratula.trim()) &&
+    Boolean(data.ensayoNumero.trim()) &&
+    Boolean(data.identificacionPieza.trim());
+
+  const hasInstrumentComplete =
+    Boolean(data.instrumento) && Boolean(data.gananciaReferencia.trim());
+
+  const hasSoldadorComplete = involvedWelders.length > 0;
+
+  const hasRepairZone = lugarOptions.some(
+    (l) => getDetailZoneData(data, l).status === 'REPARAR'
+  );
+  const hasAnyOkZone = lugarOptions.some(
+    (l) => getDetailZoneData(data, l).status === 'OK'
+  );
+  const zonasStatus: CardTrafficStatus = hasRepairZone
+    ? 'alert'
+    : hasAnyOkZone
+    ? 'ok'
+    : 'warn';
+
+  const hasUnrepairedFlaw = activeFlawRows.some((r) => !r.reparacionConfirmada);
+  const fallasStatus: CardTrafficStatus = hasUnrepairedFlaw
+    ? 'alert'
+    : isOkGeneralActive ||
+      allActiveNonNaAreOk ||
+      (hasAnyFlaws && activeFlawRows.every((r) => r.reparacionConfirmada))
+    ? 'ok'
+    : 'warn';
+
+  const approvalWarnings: string[] = [];
+  if (data.resultadoEnsayo === 'APROBADO') {
+    if (hasUnrepairedFlaw) {
+      approvalWarnings.push(
+        'Hay defectos registrados en la Tabla de Fallas sin "Reparación OK" confirmada.'
+      );
+    }
+    if (hasRepairZone) {
+      approvalWarnings.push(
+        'Existen zonas del croquis todavía marcadas como "REPARAR".'
+      );
+    }
+    if (involvedWelders.length === 0) {
+      approvalWarnings.push('No hay ningún soldador asignado en la Tarjeta 3.');
+    } else if (
+      welderBreakdown.allocations.some((a) => a.aprobadas + a.rechazadas <= 0)
+    ) {
+      approvalWarnings.push(
+        'Hay al menos un soldador asignado con 0 unidades computadas.'
+      );
+    }
+    if (
+      !data.fechaEvaluacion.trim() ||
+      !data.fechaAprobacion.trim() ||
+      !data.showResponsableStamp
+    ) {
+      approvalWarnings.push(
+        'Falta completar Fecha de Evaluación, Fecha de Aprobación o activar el Sello en Planilla.'
+      );
+    }
+  }
+
+  const dictamenStatus: CardTrafficStatus =
+    data.resultadoEnsayo === 'RECHAZADO' || approvalWarnings.length > 0
+      ? 'alert'
+      : Boolean(data.resultadoEnsayo) && Boolean(data.fechaEvaluacion.trim())
+      ? 'ok'
+      : 'warn';
+
+  const cardStatusMeta: Array<{
+    id: string;
+    shortLabel: string;
+    status: CardTrafficStatus;
+    expandHeader?: boolean;
+  }> = [
+    {
+      id: 'card-header',
+      shortLabel: '1. Obra',
+      status: hasHeaderComplete ? 'ok' : 'warn',
+      expandHeader: true,
+    },
+    {
+      id: 'card-instrumento',
+      shortLabel: '2. Equipo',
+      status: hasInstrumentComplete ? 'ok' : 'warn',
+    },
+    {
+      id: 'card-soldador',
+      shortLabel: '3. Soldador',
+      status: hasSoldadorComplete ? 'ok' : 'warn',
+    },
+    {
+      id: 'card-zonas',
+      shortLabel: '4. Zonas',
+      status: zonasStatus,
+    },
+    {
+      id: 'card-fallas',
+      shortLabel: '5. Fallas',
+      status: fallasStatus,
+    },
+    {
+      id: 'card-dictamen',
+      shortLabel: '6. Dictamen',
+      status: dictamenStatus,
+    },
+  ];
+
+  const getStatusBadge = (
+    status: CardTrafficStatus,
+    labels: { ok: string; warn: string; alert?: string }
+  ) => {
+    const cls =
+      status === 'ok'
+        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+        : status === 'alert'
+        ? 'bg-red-50 text-red-700 border-red-200'
+        : 'bg-amber-50 text-amber-800 border-amber-200';
+    const dotCls =
+      status === 'ok'
+        ? 'bg-emerald-500'
+        : status === 'alert'
+        ? 'bg-red-500'
+        : 'bg-amber-400';
+    const text =
+      status === 'ok'
+        ? labels.ok
+        : status === 'alert'
+        ? labels.alert || labels.warn
+        : labels.warn;
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10.5px] font-bold whitespace-nowrap ${cls}`}
+      >
+        <span className={`w-1.5 h-1.5 rounded-full ${dotCls}`} aria-hidden="true" />
+        <span>{text}</span>
+      </span>
+    );
+  };
+
+  const getCardBorderAccent = (status: CardTrafficStatus) =>
+    status === 'ok'
+      ? 'border-l-4 border-l-emerald-500'
+      : status === 'alert'
+      ? 'border-l-4 border-l-red-500'
+      : 'border-l-4 border-l-amber-400';
+
+  const progressTotal = caratulaProgress?.total ?? 0;
+  const progressEval = caratulaProgress?.evaluated ?? 0;
+  const progressPct =
+    progressTotal > 0 ? Math.round((progressEval / progressTotal) * 100) : 0;
+
   return (
-    <div className="w-full max-w-5xl mx-auto space-y-6 pb-12">
-      {/* Quick Action Top Banner */}
-      <div className="bg-gradient-to-r from-blue-700 via-blue-800 to-indigo-900 text-white rounded-2xl p-5 shadow-lg flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="bg-blue-500/30 text-blue-200 text-xs px-2.5 py-0.5 rounded-full font-semibold border border-blue-400/30">
-              Sistema de Carga por Tarjetas
+    <div className="w-full max-w-5xl mx-auto space-y-4 sm:space-y-5 pb-12">
+      {/* Compact Carátula Progress, Copy-Previous & Quick-Jump Strip */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 card-relief space-y-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+              {data.codigoDoc || 'RFA-09-52'}
             </span>
-            <span className="text-xs text-blue-200 font-mono">{data.codigoDoc}</span>
+            {caratulaProgress && progressTotal > 0 ? (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="text-[11px] font-semibold text-slate-600 tabular-nums whitespace-nowrap">
+                  Carátula {caratulaProgress.caratulaLetra || data.caratula}:{' '}
+                  <strong className="text-slate-900">
+                    {progressEval}/{progressTotal}
+                  </strong>{' '}
+                  evaluadas ({progressPct}%)
+                </span>
+                <div className="hidden sm:block w-24 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500 transition-all duration-300"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <span className="text-[11px] font-medium text-slate-500">
+                Carga por tarjetas · Revisá los indicadores de cada bloque
+              </span>
+            )}
           </div>
-          <h2 className="text-xl font-bold mt-1 text-white">
-            Planilla Digital END Ultrasonido
-          </h2>
-          <p className="text-xs text-blue-100 max-w-xl mt-0.5">
-            Complete todos los campos editables mediante tarjetas. Luego verifique la vista previa exacta antes de generar el PDF.
-          </p>
+
+          {prevPieceCopyInfo && !isLocked && (
+            <button
+              type="button"
+              onClick={prevPieceCopyInfo.onCopy}
+              title={`Copiar equipo, soldadores y espesores de ${prevPieceCopyInfo.label}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-[11px] transition-colors whitespace-nowrap"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>Copiar config. de {prevPieceCopyInfo.label}</span>
+            </button>
+          )}
         </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onGoToPreview}
-            className="inline-flex items-center gap-2 bg-white/10 hover:bg-white/20 text-white px-4 py-2.5 rounded-xl font-semibold text-xs border border-white/20 shadow-sm transition-all"
-          >
-            <Eye className="w-4 h-4 text-blue-200" />
-            <span>Ver Vista Previa del Informe</span>
-          </button>
-          <button
-            type="button"
-            onClick={onPrint}
-            className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-white px-4 py-2.5 rounded-xl font-bold text-xs shadow-md transition-all"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Generar / Imprimir PDF</span>
-          </button>
+        {/* 6-Card Traffic-Light Quick Navigation (scrolls horizontally on mobile) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pt-2 border-t border-slate-100">
+          {cardStatusMeta.map((item) => {
+            const dotCls =
+              item.status === 'ok'
+                ? 'bg-emerald-500'
+                : item.status === 'alert'
+                ? 'bg-red-500'
+                : 'bg-amber-400';
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => jumpToCard(item.id, item.expandHeader)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 hover:text-blue-700 font-semibold text-[11px] whitespace-nowrap shrink-0 transition-colors"
+              >
+                <span className={`w-2 h-2 rounded-full ${dotCls} shrink-0`} aria-hidden="true" />
+                <span>{item.shortLabel}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* Grid of Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
         {/* TARJETA 1: OBRA, PIEZA Y DOCUMENTO (Colapsable cuando ya está cargada) */}
         <div
           id="card-header"
-          className="bg-white rounded-2xl border border-slate-200 card-relief overflow-hidden flex flex-col md:col-span-2"
+          className={`bg-white rounded-2xl border border-slate-200 ${getCardBorderAccent(
+            cardStatusMeta[0].status
+          )} card-relief overflow-hidden flex flex-col md:col-span-2`}
         >
           <div className="bg-slate-50 border-b border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -768,23 +978,29 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setIsHeaderExpanded((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold shrink-0"
-            >
-              {isHeaderExpanded ? (
-                <>
-                  <ChevronUp className="w-3.5 h-3.5" />
-                  <span>Compactar encabezado</span>
-                </>
-              ) : (
-                <>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                  <span>Editar encabezado</span>
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {getStatusBadge(cardStatusMeta[0].status, {
+                ok: 'Completa',
+                warn: 'Faltan datos',
+              })}
+              <button
+                type="button"
+                onClick={() => setIsHeaderExpanded((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold shrink-0"
+              >
+                {isHeaderExpanded ? (
+                  <>
+                    <ChevronUp className="w-3.5 h-3.5" />
+                    <span>Compactar</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="w-3.5 h-3.5" />
+                    <span>Editar</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           {isHeaderExpanded && (
@@ -887,21 +1103,29 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         {/* TARJETA 2: INSTRUMENTO Y GANANCIAS CON CÁLCULO AUTOMÁTICO */}
         <div
           id="card-instrumento"
-          className="bg-white rounded-2xl border border-slate-200 card-relief overflow-hidden flex flex-col"
+          className={`bg-white rounded-2xl border border-slate-200 ${getCardBorderAccent(
+            cardStatusMeta[1].status
+          )} card-relief overflow-hidden flex flex-col`}
         >
-          <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
+          <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold shrink-0">
                 <Cpu className="w-4 h-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3 className="font-bold text-sm text-slate-900">2. Instrumento y Ganancias</h3>
                 <p className="text-[11px] text-slate-500">Cálculo automático de ganancia de exploración</p>
               </div>
             </div>
-            <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-              <Calculator className="w-3 h-3" />
-              <span>Suma Auto</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {getStatusBadge(cardStatusMeta[1].status, {
+                ok: 'Completa',
+                warn: 'Faltan datos',
+              })}
+              <div className="hidden sm:flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                <Calculator className="w-3 h-3" />
+                <span>Auto</span>
+              </div>
             </div>
           </div>
 
@@ -1126,18 +1350,24 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         {/* TARJETA 3: SOLDADOR Y PROCESO DE SOLDADURA (al lado de Equipo/Ganancias) */}
         <div
           id="card-soldador"
-          className="bg-white rounded-2xl border border-slate-200 card-relief overflow-hidden flex flex-col"
+          className={`bg-white rounded-2xl border border-slate-200 ${getCardBorderAccent(
+            cardStatusMeta[2].status
+          )} card-relief overflow-hidden flex flex-col`}
         >
-          <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center font-bold">
+          <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center font-bold shrink-0">
                 <Flame className="w-4 h-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3 className="font-bold text-sm text-slate-900">3. Soldador y Condiciones</h3>
                 <p className="text-[11px] text-slate-500">Datos de trazabilidad del cordón</p>
               </div>
             </div>
+            {getStatusBadge(cardStatusMeta[2].status, {
+              ok: 'Completa',
+              warn: 'Falta soldador',
+            })}
           </div>
 
           <fieldset disabled={isLocked} className="border-0 p-0 m-0 min-w-0 flex-1">
@@ -1466,16 +1696,28 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         </div>
 
         {/* TARJETA 4: RECTANGULITOS DE DETALLES A, B, C, D Y ESPESORES DE PÁG 2 */}
-        <div className="bg-white rounded-2xl border-2 border-indigo-200 card-relief overflow-hidden flex flex-col md:col-span-2">
+        <div
+          id="card-zonas"
+          className={`bg-white rounded-2xl border border-indigo-200 ${getCardBorderAccent(
+            cardStatusMeta[3].status
+          )} card-relief overflow-hidden flex flex-col md:col-span-2`}
+        >
           <div className="bg-indigo-50/70 border-b border-indigo-200 p-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold shrink-0">
                 <CheckSquare2 className="w-4 h-4" />
               </div>
-              <div>
-                <h3 className="font-bold text-sm text-slate-900">
-                  4. Croquis y Rectangulitos de Inspección ({lugarOptions.join(', ')})
-                </h3>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-bold text-sm text-slate-900">
+                    4. Croquis y Rectangulitos de Inspección ({lugarOptions.join(', ')})
+                  </h3>
+                  {getStatusBadge(cardStatusMeta[3].status, {
+                    ok: 'Evaluadas',
+                    warn: 'Pendiente',
+                    alert: 'A reparar',
+                  })}
+                </div>
                 <p className="text-[11px] text-slate-600">
                   Espesores, longitud de soldadura y opción de eliminar zonas no ensayadas (Página 2)
                 </p>
@@ -1713,14 +1955,26 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         </div>
 
         {/* TARJETA 5: TABLA DE FALLAS Y OBSERVACIONES */}
-        <div className="bg-white rounded-2xl border border-slate-200 card-relief overflow-hidden flex flex-col md:col-span-2">
+        <div
+          id="card-fallas"
+          className={`bg-white rounded-2xl border border-slate-200 ${getCardBorderAccent(
+            cardStatusMeta[4].status
+          )} card-relief overflow-hidden flex flex-col md:col-span-2`}
+        >
           <div className="bg-slate-50 border-b border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-red-100 text-red-700 flex items-center justify-center font-bold">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-red-100 text-red-700 flex items-center justify-center font-bold shrink-0">
                 <AlertTriangle className="w-4 h-4" />
               </div>
-              <div>
-                <h3 className="font-bold text-sm text-slate-900">5. Tabla Registro de Fallas</h3>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-bold text-sm text-slate-900">5. Tabla Registro de Fallas</h3>
+                  {getStatusBadge(cardStatusMeta[4].status, {
+                    ok: hasAnyFlaws ? 'Reparadas' : 'Sin fallas (OK)',
+                    warn: 'Sin evaluar',
+                    alert: 'Con fallas',
+                  })}
+                </div>
                 <p className="text-[11px] text-slate-500">Indicaciones, estado por detalle y OK general</p>
               </div>
             </div>
@@ -2113,18 +2367,25 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
         {/* TARJETA 6: DICTAMEN FINAL, FECHAS, REVISIÓN Y RESPONSABLE */}
         <div
           id="card-dictamen"
-          className="bg-white rounded-2xl border border-slate-200 card-relief overflow-hidden flex flex-col md:col-span-2"
+          className={`bg-white rounded-2xl border border-slate-200 ${getCardBorderAccent(
+            cardStatusMeta[5].status
+          )} card-relief overflow-hidden flex flex-col md:col-span-2`}
         >
-          <div className="bg-slate-50 border-b border-slate-200 p-4 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
+          <div className="bg-slate-50 border-b border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-bold shrink-0">
                 <FileCheck className="w-4 h-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3 className="font-bold text-sm text-slate-900">6. Dictamen Final, Fechas y Responsable</h3>
                 <p className="text-[11px] text-slate-500">Aprobación, fechas y sello técnico</p>
               </div>
             </div>
+            {getStatusBadge(cardStatusMeta[5].status, {
+              ok: data.resultadoEnsayo || 'Completa',
+              warn: 'Pendiente',
+              alert: approvalWarnings.length > 0 ? 'Revisar consistencia' : 'Rechazado',
+            })}
           </div>
 
           <fieldset disabled={isLocked} className="border-0 p-0 m-0 min-w-0">
@@ -2244,7 +2505,7 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                   {data.responsableNivel} • {data.responsableCertificacion}
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => onChange({ showResponsableStamp: !data.showResponsableStamp })}
@@ -2266,8 +2527,47 @@ export const CardsEditor: React.FC<CardsEditorProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Soft Consistency Alerts before closing / approving */}
+            {approvalWarnings.length > 0 && (
+              <div
+                role="status"
+                className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 space-y-1.5"
+              >
+                <div className="flex items-center gap-2 font-bold text-xs">
+                  <Info className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>Avisos de consistencia antes de cerrar como APROBADO:</span>
+                </div>
+                <ul className="list-disc pl-5 space-y-0.5 text-[11px] font-medium">
+                  {approvalWarnings.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             </div>
           </fieldset>
+
+          {/* Direct Next Piece Action at the bottom of Tarjeta 6 */}
+          {nextPieceInfo && (
+            <div className="bg-slate-50 border-t border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <span className="text-[11px] text-slate-500 font-medium">
+                Flujo continuo de carátula
+              </span>
+              <button
+                type="button"
+                onClick={nextPieceInfo.onGo}
+                className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-white shadow-xs transition-colors ${
+                  nextPieceInfo.isPending
+                    ? 'bg-blue-600 hover:bg-blue-700'
+                    : 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600'
+                }`}
+              >
+                <span>{nextPieceInfo.label}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

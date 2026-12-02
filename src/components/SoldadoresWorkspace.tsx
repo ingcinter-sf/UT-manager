@@ -1024,6 +1024,128 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
     onNotify('Planilla Excel de Soldadores exportada');
   };
 
+  const handleExportCsv = () => {
+    const escapeCsv = (val: string | number): string => {
+      const str = String(val ?? '');
+      if (/[;"\r\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const toCsvContent = (headers: string[], rows: Array<Array<string | number>>) => {
+      const lines = [
+        headers.map(escapeCsv).join(';'),
+        ...rows.map((r) => r.map(escapeCsv).join(';')),
+      ];
+      return '\ufeff' + lines.join('\r\n');
+    };
+
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    let csv = '';
+    let filename = `CINTER_Soldadores_${dateStamp}.csv`;
+
+    if (activeTab === 'resumen') {
+      const headers = [
+        'Cuño',
+        'Soldador',
+        'Registros',
+        'Unid. Aprobadas',
+        'Unid. Rechazadas',
+        'Total Unidades',
+        '% Rechazo',
+        'Última Fecha',
+      ];
+      const rows = welderSummaryRows.map((row) => [
+        row.cuno || '-',
+        row.nombre,
+        row.registrosCount,
+        row.aprobadas,
+        row.rechazadas,
+        row.totalUnidades,
+        `${row.porcentajeRechazo}%`,
+        row.ultimaFecha || '-',
+      ]);
+      csv = toCsvContent(headers, rows);
+      filename = `CINTER_Soldadores_Totales_${dateStamp}.csv`;
+    } else if (activeTab === 'por_obra') {
+      const headers = [
+        'Obra',
+        'Cuño',
+        'Soldador',
+        'Registros',
+        'Unid. Aprobadas',
+        'Unid. Rechazadas',
+        'Total Unidades',
+        '% Rechazo',
+        'Última Fecha',
+      ];
+      const rows = obraGroupedSummary.flatMap((group) =>
+        group.welders.map((row) => [
+          group.obraNombre,
+          row.cuno || '-',
+          row.nombre,
+          row.registrosCount,
+          row.aprobadas,
+          row.rechazadas,
+          row.totalUnidades,
+          `${row.porcentajeRechazo}%`,
+          row.ultimaFecha || '-',
+        ])
+      );
+      csv = toCsvContent(headers, rows);
+      filename = `CINTER_Soldadores_PorObra_${dateStamp}.csv`;
+    } else {
+      const headers = [
+        'Fecha',
+        'Cuño',
+        'Soldador',
+        'Obra',
+        'Carátula',
+        'Pieza',
+        'UT Nº',
+        'Dictamen',
+        'Soldadores en Pieza',
+        'Unid. Aprobadas',
+        'Unid. Rechazadas',
+        'Origen',
+        'Notas',
+      ];
+      const rows = filteredEntries.map((e) => [
+        e.fecha || '-',
+        e.cuno || '-',
+        e.nombre,
+        e.obraNombre,
+        e.caratulaLetra || '-',
+        e.identificacionPieza,
+        e.ensayoNumero || '-',
+        e.dictamen || (e.source === 'manual' ? 'MANUAL' : '-'),
+        e.welderCountInPieza,
+        e.aprobadas,
+        e.rechazadas,
+        e.source === 'manual'
+          ? 'Manual'
+          : e.isEdited
+          ? 'Informe (Editado)'
+          : 'Informe UT',
+        e.notas || '',
+      ]);
+      csv = toCsvContent(headers, rows);
+      filename = `CINTER_Soldadores_PorFecha_${dateStamp}.csv`;
+    }
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    onNotify('Archivo CSV de Soldadores exportado');
+  };
+
   const handlePrintPdf = () => {
     const prevTitle = document.title;
     const dateStamp = new Date().toISOString().slice(0, 10);
@@ -1180,6 +1302,17 @@ export const SoldadoresWorkspace: React.FC<SoldadoresWorkspaceProps> = ({
           >
             <Download className="w-3.5 h-3.5 text-emerald-600" />
             <span>Exportar Excel</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={!canPrintCurrentView}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed text-slate-700 font-semibold whitespace-nowrap"
+            title="Descargar la tabla actual filtrada en formato CSV"
+          >
+            <Download className="w-3.5 h-3.5 text-blue-600" />
+            <span>Exportar CSV</span>
           </button>
 
           <button

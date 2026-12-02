@@ -3056,16 +3056,28 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {selectedObra.caratulas.map((car) => {
+                  const totalCarPiezas = car.piezas.length;
                   const aprobadas = car.piezas.filter(
                     (p) => p.reportData?.resultadoEnsayo === 'APROBADO'
                   ).length;
-                  const evaluadas = car.piezas.filter(
-                    (p) => Boolean(p.reportData?.resultadoEnsayo)
+                  const condicionales = car.piezas.filter(
+                    (p) => p.reportData?.resultadoEnsayo === 'CONDICIONAL'
                   ).length;
+                  const rechazadas = car.piezas.filter(
+                    (p) => p.reportData?.resultadoEnsayo === 'RECHAZADO'
+                  ).length;
+                  const evaluadas = aprobadas + condicionales + rechazadas;
+                  const pendientesCar = Math.max(0, totalCarPiezas - evaluadas);
                   const pct =
-                    car.piezas.length > 0
-                      ? Math.round((evaluadas / car.piezas.length) * 100)
+                    totalCarPiezas > 0
+                      ? Math.round((evaluadas / totalCarPiezas) * 100)
                       : 0;
+                  const aprobPct =
+                    totalCarPiezas > 0 ? (aprobadas / totalCarPiezas) * 100 : 0;
+                  const condPct =
+                    totalCarPiezas > 0 ? (condicionales / totalCarPiezas) * 100 : 0;
+                  const rechPct =
+                    totalCarPiezas > 0 ? (rechazadas / totalCarPiezas) * 100 : 0;
                   const nextUt = getNextUtNumber(car);
                   const ultimoReg = nextUt - 1;
 
@@ -3197,27 +3209,66 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
                       {/* Progress + Footer action */}
                       <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                        {car.piezas.length > 0 && (
-                          <div className="space-y-1">
+                        {totalCarPiezas > 0 && (
+                          <div className="space-y-1.5">
                             <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
                               <span>
                                 Avance: <strong className="text-slate-800">{evaluadas}</strong> /{' '}
-                                {car.piezas.length} evaluadas
+                                {totalCarPiezas} evaluadas
                               </span>
                               <span className="font-semibold text-slate-700">{pct}%</span>
                             </div>
-                            <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
-                              <div
-                                className="h-full bg-emerald-500 transition-all duration-300"
-                                style={{ width: `${pct}%` }}
-                              />
+                            <div
+                              className="h-2 w-full bg-slate-100 rounded-full overflow-hidden flex"
+                              title={`${aprobadas} aprobadas · ${condicionales} condicionales · ${rechazadas} rechazadas · ${pendientesCar} pendientes`}
+                            >
+                              {aprobadas > 0 && (
+                                <div
+                                  className="h-full bg-emerald-500 transition-all duration-300"
+                                  style={{ width: `${aprobPct}%` }}
+                                />
+                              )}
+                              {condicionales > 0 && (
+                                <div
+                                  className="h-full bg-amber-400 transition-all duration-300"
+                                  style={{ width: `${condPct}%` }}
+                                />
+                              )}
+                              {rechazadas > 0 && (
+                                <div
+                                  className="h-full bg-red-500 transition-all duration-300"
+                                  style={{ width: `${rechPct}%` }}
+                                />
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] text-slate-600 tabular-nums">
+                              <span className="inline-flex items-center gap-1">
+                                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                                <span>{aprobadas} aprob.</span>
+                              </span>
+                              {condicionales > 0 && (
+                                <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
+                                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                                  <span>{condicionales} cond.</span>
+                                </span>
+                              )}
+                              {rechazadas > 0 && (
+                                <span className="inline-flex items-center gap-1 text-red-700 font-medium">
+                                  <span className="w-2 h-2 rounded-full bg-red-500" />
+                                  <span>{rechazadas} rech.</span>
+                                </span>
+                              )}
+                              <span className="inline-flex items-center gap-1 text-slate-500">
+                                <span className="w-2 h-2 rounded-full bg-slate-300" />
+                                <span>{pendientesCar} pend.</span>
+                              </span>
                             </div>
                           </div>
                         )}
 
                         <div className="flex flex-wrap items-center justify-between gap-2.5">
                           <div className="text-xs text-slate-600 tabular-nums">
-                            <span className="font-bold text-slate-900">{car.piezas.length}</span> piezas
+                            <span className="font-bold text-slate-900">{totalCarPiezas}</span> piezas
                             <span className="mx-1.5">·</span>
                             <span className="font-semibold text-emerald-700">{aprobadas}</span> aprobadas
                             <span className="mx-1.5">·</span>
@@ -3613,19 +3664,29 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 ? obra.caratulas.map((c) => c.letra).join(' - ')
                 : 'Sin carátulas';
             const totalPiezas = obra.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
-            const evaluadas = obra.caratulas.reduce(
-              (acc, c) =>
-                acc + c.piezas.filter((p) => Boolean(p.reportData?.resultadoEnsayo)).length,
-              0
-            );
             const aprobadas = obra.caratulas.reduce(
               (acc, c) =>
                 acc +
                 c.piezas.filter((p) => p.reportData?.resultadoEnsayo === 'APROBADO').length,
               0
             );
-            const avancePct =
-              totalPiezas > 0 ? Math.round((evaluadas / totalPiezas) * 100) : 0;
+            const condicionales = obra.caratulas.reduce(
+              (acc, c) =>
+                acc +
+                c.piezas.filter((p) => p.reportData?.resultadoEnsayo === 'CONDICIONAL').length,
+              0
+            );
+            const rechazadas = obra.caratulas.reduce(
+              (acc, c) =>
+                acc +
+                c.piezas.filter((p) => p.reportData?.resultadoEnsayo === 'RECHAZADO').length,
+              0
+            );
+            const evaluadas = aprobadas + condicionales + rechazadas;
+            const pendientesObra = Math.max(0, totalPiezas - evaluadas);
+            const aprobPct = totalPiezas > 0 ? (aprobadas / totalPiezas) * 100 : 0;
+            const condPct = totalPiezas > 0 ? (condicionales / totalPiezas) * 100 : 0;
+            const rechPct = totalPiezas > 0 ? (rechazadas / totalPiezas) * 100 : 0;
             const isDragOver = dragOverObraId === obra.id;
 
             return (
@@ -3790,11 +3851,52 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                       </span>
                     </div>
                     {totalPiezas > 0 && (
-                      <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                      <div className="space-y-1">
                         <div
-                          className="h-full bg-emerald-500 transition-all duration-300"
-                          style={{ width: `${avancePct}%` }}
-                        />
+                          className="h-2 w-full bg-slate-100 rounded-full overflow-hidden flex"
+                          title={`${aprobadas} aprobadas · ${condicionales} condicionales · ${rechazadas} rechazadas · ${pendientesObra} pendientes`}
+                        >
+                          {aprobadas > 0 && (
+                            <div
+                              className="h-full bg-emerald-500 transition-all duration-300"
+                              style={{ width: `${aprobPct}%` }}
+                            />
+                          )}
+                          {condicionales > 0 && (
+                            <div
+                              className="h-full bg-amber-400 transition-all duration-300"
+                              style={{ width: `${condPct}%` }}
+                            />
+                          )}
+                          {rechazadas > 0 && (
+                            <div
+                              className="h-full bg-red-500 transition-all duration-300"
+                              style={{ width: `${rechPct}%` }}
+                            />
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] text-slate-600 tabular-nums">
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                            <span>{aprobadas} aprob.</span>
+                          </span>
+                          {condicionales > 0 && (
+                            <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
+                              <span className="w-2 h-2 rounded-full bg-amber-400" />
+                              <span>{condicionales} cond.</span>
+                            </span>
+                          )}
+                          {rechazadas > 0 && (
+                            <span className="inline-flex items-center gap-1 text-red-700 font-medium">
+                              <span className="w-2 h-2 rounded-full bg-red-500" />
+                              <span>{rechazadas} rech.</span>
+                            </span>
+                          )}
+                          <span className="inline-flex items-center gap-1 text-slate-500">
+                            <span className="w-2 h-2 rounded-full bg-slate-300" />
+                            <span>{pendientesObra} pend.</span>
+                          </span>
+                        </div>
                       </div>
                     )}
                     <div className="flex items-center justify-between">

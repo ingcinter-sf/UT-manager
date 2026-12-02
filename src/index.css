@@ -92,6 +92,18 @@
     border-color: rgba(239, 68, 68, 0.45) !important;
   }
 
+  html.dark .border-l-emerald-500:not(.sheet-page):not(.sheet-page *) {
+    border-left-color: #10b981 !important;
+  }
+
+  html.dark .border-l-amber-400:not(.sheet-page):not(.sheet-page *) {
+    border-left-color: #f59e0b !important;
+  }
+
+  html.dark .border-l-red-500:not(.sheet-page):not(.sheet-page *) {
+    border-left-color: #ef4444 !important;
+  }
+
   html.dark :is(.divide-slate-100, .divide-slate-200) > :not(:last-child) {
     border-color: #1f2937 !important;
   }
