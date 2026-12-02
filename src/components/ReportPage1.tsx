@@ -517,7 +517,7 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
           {data.empalmeATope ? (
             <div className="col-span-6 border-r border-black grid grid-cols-2">
               <div className="border-r border-black flex flex-col">
-                <div className="bg-[#d9d9d9] border-b border-black p-1 text-center font-bold text-[10px]">
+                <div className="bg-[#d9d9d9] border-b border-black p-1 text-center font-bold text-[10px] leading-[13px] whitespace-nowrap">
                   Cordones de soldadura con PC
                 </div>
                 <div
@@ -533,7 +533,7 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
                 </div>
               </div>
               <div className="flex flex-col">
-                <div className="bg-[#d9d9d9] border-b border-black p-1 text-center font-bold text-[10px]">
+                <div className="bg-[#d9d9d9] border-b border-black p-1 text-center font-bold text-[10px] leading-[13px] whitespace-nowrap">
                   Empalme a tope
                 </div>
                 <div
@@ -551,7 +551,7 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
             </div>
           ) : (
             <div className="col-span-6 border-r border-black flex flex-col">
-              <div className="bg-[#d9d9d9] border-b border-black p-1 text-center font-bold text-[10.5px]">
+              <div className="bg-[#d9d9d9] border-b border-black p-1 text-center font-bold text-[10px] leading-[13px] whitespace-nowrap">
                 Cordones de soldadura con PC
               </div>
               <div
@@ -568,9 +568,8 @@ export const ReportPage1: React.FC<ReportPageProps> = ({
             </div>
           )}
           <div className="col-span-3 flex flex-col">
-            <div className="bg-[#d9d9d9] border-b border-black p-0.5 text-center font-bold text-[10px] leading-tight">
-              <div>Espesores evaluados</div>
-              <div>(mm)</div>
+            <div className="bg-[#d9d9d9] border-b border-black p-1 text-center font-bold text-[10px] leading-[13px] tracking-tight whitespace-nowrap">
+              Espesores evaluados (mm)
             </div>
             <div className="flex-1 p-0.5 flex items-center justify-center">
               <input

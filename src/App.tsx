@@ -425,6 +425,131 @@ export default function App() {
     setAppMode('obras');
   };
 
+  const handleGoToCargaUt = () => {
+    setBatchExportTarget(null);
+    setWelderOkNoticeOpen(false);
+    setIsHojaResumenOpen(false);
+
+    const alreadyInCargaUt =
+      appMode === 'cards' || appMode === 'preview' || appMode === 'split';
+    if (alreadyInCargaUt) {
+      setAppMode('cards');
+      return;
+    }
+
+    const selectedObra = selectedObraId
+      ? obras.find((o) => o.id === selectedObraId)
+      : undefined;
+
+    if (selectedObra) {
+      const selectedCar = selectedCaratulaId
+        ? selectedObra.caratulas.find((c) => c.id === selectedCaratulaId)
+        : undefined;
+
+      if (selectedCar) {
+        const activeInCar = activePiezaId
+          ? selectedCar.piezas.find((p) => p.id === activePiezaId)
+          : undefined;
+        if (activeInCar) {
+          handleOpenPieza(selectedObra, selectedCar, activeInCar, 'cards');
+          return;
+        }
+        const sorted = sortPiezasForCaratula(selectedCar.piezas);
+        const targetPieza =
+          sorted.find((p) => !isPiezaEvaluada(p)) || sorted[0];
+        if (targetPieza) {
+          handleOpenPieza(selectedObra, selectedCar, targetPieza, 'cards');
+          return;
+        }
+        const nextUt = String(getNextUtForCaratula(selectedCar, selectedObra));
+        const draftBuilt = buildReportForPieza(
+          selectedObra,
+          selectedCar,
+          {
+            id: '',
+            identificacion: '',
+            ensayoNumero: nextUt,
+            descripcion: selectedCar.titulo,
+          },
+          blankReport
+        );
+        lastLoadedReportRef.current = draftBuilt;
+        hasUserEditedReportRef.current = true;
+        setActivePiezaId(null);
+        setIsApprovedEditUnlocked(true);
+        skipNextOkNoticeRef.current = true;
+        setReport(draftBuilt);
+        setAppMode('cards');
+        return;
+      }
+
+      const activeCarInObra = activePiezaId
+        ? selectedObra.caratulas.find((c) =>
+            c.piezas.some((p) => p.id === activePiezaId)
+          )
+        : undefined;
+      const activePiezaInObra =
+        activeCarInObra && activePiezaId
+          ? activeCarInObra.piezas.find((p) => p.id === activePiezaId)
+          : undefined;
+      if (activeCarInObra && activePiezaInObra) {
+        handleOpenPieza(selectedObra, activeCarInObra, activePiezaInObra, 'cards');
+        return;
+      }
+
+      let fallbackCar: CaratulaConfig | undefined;
+      let fallbackPieza: PiezaItem | undefined;
+      for (const car of selectedObra.caratulas) {
+        const sorted = sortPiezasForCaratula(car.piezas);
+        const pending = sorted.find((p) => !isPiezaEvaluada(p));
+        if (pending) {
+          fallbackCar = car;
+          fallbackPieza = pending;
+          break;
+        }
+        if (!fallbackPieza && sorted.length > 0) {
+          fallbackCar = car;
+          fallbackPieza = sorted[0];
+        }
+      }
+      if (fallbackCar && fallbackPieza) {
+        handleOpenPieza(selectedObra, fallbackCar, fallbackPieza, 'cards');
+        return;
+      }
+
+      const firstCar = selectedObra.caratulas[0];
+      const draftBuilt: ReportData = firstCar
+        ? buildReportForPieza(
+            selectedObra,
+            firstCar,
+            {
+              id: '',
+              identificacion: '',
+              ensayoNumero: String(getNextUtForCaratula(firstCar, selectedObra)),
+              descripcion: firstCar.titulo,
+            },
+            blankReport
+          )
+        : {
+            ...blankReport,
+            obra: selectedObra.nombre,
+            caratula: '',
+            identificacionPieza: '',
+            ensayoNumero: '',
+          };
+      lastLoadedReportRef.current = draftBuilt;
+      hasUserEditedReportRef.current = true;
+      setActivePiezaId(null);
+      setIsApprovedEditUnlocked(true);
+      skipNextOkNoticeRef.current = true;
+      setReport(draftBuilt);
+      setAppMode('cards');
+      return;
+    }
+
+    setAppMode('cards');
+  };
+
   // Hydrate persisted obras, report & soldadores reconciling localStorage vs IndexedDB by latest revision
   useEffect(() => {
     let cancelled = false;
@@ -1381,6 +1506,7 @@ export default function App() {
         appMode={appMode}
         setAppMode={handleSetAppMode}
         onGoToAllObras={handleGoToAllObras}
+        onGoToCargaUt={handleGoToCargaUt}
         onPrint={handlePrint}
         onExportFullBackup={handleExportFullBackup}
         onImportFullBackup={handleImportFullBackup}

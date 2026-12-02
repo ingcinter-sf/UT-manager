@@ -25,6 +25,7 @@ interface ToolbarProps {
   appMode: MainAppMode;
   setAppMode: (mode: MainAppMode) => void;
   onGoToAllObras?: () => void;
+  onGoToCargaUt?: () => void;
   onPrint: () => void;
   onExportFullBackup: () => void;
   onImportFullBackup: (fileContent: string) => void;
@@ -45,6 +46,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   appMode,
   setAppMode,
   onGoToAllObras,
+  onGoToCargaUt,
   onPrint,
   onExportFullBackup,
   onImportFullBackup,
@@ -162,7 +164,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
           <button
             type="button"
-            onClick={() => setAppMode('cards')}
+            onClick={() => (onGoToCargaUt ? onGoToCargaUt() : setAppMode('cards'))}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
               isEditingReport
                 ? 'bg-blue-600 text-white shadow'
