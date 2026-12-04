@@ -13,11 +13,25 @@ import {
   Sun,
   Moon,
   Flame,
+  X,
 } from 'lucide-react';
 import { ReportData } from '../types';
 import { readCroquisFileWithMetadata } from '../utils';
 import { blankReport } from '../initialData';
 import cinterLogoImg from '../assets/cinter-logo.png';
+
+const _SIG_B64 = 'Q3JlYWRvIHBvciBJZ25hY2lvIEdhbGxlZ29zIC0gMjAyNiAtIFBhcmEgQ2ludGVyIFNSTA==';
+
+function decodeSig(b64: string): string {
+  try {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch {
+    return '';
+  }
+}
 
 export type MainAppMode = 'obras' | 'soldadores' | 'cards' | 'preview' | 'split';
 
@@ -63,8 +77,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const croquisInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
+  const logoTapCountRef = useRef(0);
+  const logoTapTimerRef = useRef<number | null>(null);
+
   const [isUploadingCroquis, setIsUploadingCroquis] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [showSecretCredit, setShowSecretCredit] = useState(false);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -76,6 +94,40 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [menuOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (logoTapTimerRef.current !== null) {
+        window.clearTimeout(logoTapTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showSecretCredit) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSecretCredit(false);
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [showSecretCredit]);
+
+  const handleLogoTap = () => {
+    logoTapCountRef.current += 1;
+    if (logoTapTimerRef.current !== null) {
+      window.clearTimeout(logoTapTimerRef.current);
+    }
+    if (logoTapCountRef.current >= 5) {
+      logoTapCountRef.current = 0;
+      logoTapTimerRef.current = null;
+      setShowSecretCredit(true);
+      return;
+    }
+    logoTapTimerRef.current = window.setTimeout(() => {
+      logoTapCountRef.current = 0;
+      logoTapTimerRef.current = null;
+    }, 2000);
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -132,11 +184,15 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       <div className="max-w-7xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
         {/* Brand */}
         <div className="flex items-center gap-3">
-          <div className="h-9 w-9 bg-white keep-light rounded-lg p-1 flex items-center justify-center shadow-sm">
+          <div
+            onClick={handleLogoTap}
+            className="h-11 sm:h-12 w-14 sm:w-[62px] bg-white keep-light rounded-xl px-1.5 py-1 flex items-center justify-center shadow-sm select-none cursor-default shrink-0"
+          >
             <img
               src={cinterLogoImg}
               alt="CINTER"
-              className="h-full w-full object-contain"
+              draggable={false}
+              className="h-full w-full object-contain pointer-events-none"
             />
           </div>
           <div>
@@ -340,6 +396,49 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           )}
         </div>
       </div>
+
+      {showSecretCredit && (
+        <div
+          onClick={() => setShowSecretCredit(false)}
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl text-center space-y-4 animate-in fade-in zoom-in-95 duration-150"
+          >
+            <button
+              type="button"
+              onClick={() => setShowSecretCredit(false)}
+              aria-label="Cerrar"
+              className="absolute top-3 right-3 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="mx-auto h-20 w-24 bg-white keep-light border border-slate-200 rounded-xl px-2.5 py-2 flex items-center justify-center shadow-xs">
+              <img
+                src={cinterLogoImg}
+                alt="CINTER"
+                className="h-full w-full object-contain"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <p className="text-sm font-bold text-slate-900 leading-snug">
+                {decodeSig(_SIG_B64)}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowSecretCredit(false)}
+              className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-bold transition-colors"
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
     </header>
   );
 };
