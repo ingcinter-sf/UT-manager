@@ -138,6 +138,7 @@ export interface PiezaItem {
   ensayoNumero: string;
   soldadorCuno?: string;
   lote?: string;
+  batchKey?: string;
   fechaReparacion?: string;
   reportData?: ReportData;
 }
@@ -165,6 +166,12 @@ export interface CaratulaConfig {
   croquisCustomImage?: string | null;
   numeroDetalles: number;
   ultimoEnsayoRegistrado?: number;
+  cantidadPiezas?: number;
+  cantidadEvaluar?: number;
+  loteQuantities?: Record<string, number>;
+  loteEvalQuantities?: Record<string, number>;
+  templateDefaults?: Partial<ReportData>;
+  templateVariants?: Record<string, Partial<ReportData>>;
   piezas: PiezaItem[];
 }
 

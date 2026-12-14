@@ -19,12 +19,15 @@ import {
   FolderFileItem,
   formatMesRegistro,
   getActiveSoldadoresRoster,
+  getCaratulaThicknessSummary,
   getNextUtForCaratula,
   inferFolderContextFromPath,
+  isPendingPlaceholderIdent,
   isPiezaEvaluada,
   isPiezaLocked,
   mergeParsedObraStructure,
   parseCaratulaBaseImageFilename,
+  parseCaratulaCoverFromPdf,
   parseCinterPdfPlanilla,
   parseCroquisImageFilename,
   ParsedCroquisImageMeta,
@@ -164,6 +167,11 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
   const [newPiezaSoldador, setNewPiezaSoldador] = useState('');
   const [manualNewSoldador, setManualNewSoldador] = useState(false);
   const [newPiezaLote, setNewPiezaLote] = useState('');
+  const [newPiezaBatchKey, setNewPiezaBatchKey] = useState('');
+  const [editingIdentDraft, setEditingIdentDraft] = useState<{
+    id: string;
+    value: string;
+  } | null>(null);
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [piezaSearch, setPiezaSearch] = useState('');
@@ -266,53 +274,15 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     onNotify(`Obra "${nombre}" creada con ${caratulas.length} carátula(s)`);
   };
 
-  const mergeParsedIntoExistingObra = (existing: ObraItem, parsed: ObraItem): ObraItem => {
-    const mergedCaratulas = [...existing.caratulas];
-    parsed.caratulas.forEach((pCar) => {
-      const idx = mergedCaratulas.findIndex(
-        (c) => c.letra.trim().toUpperCase() === pCar.letra.trim().toUpperCase()
-      );
-      if (idx !== -1) {
-        const cur = mergedCaratulas[idx];
-        mergedCaratulas[idx] = {
-          ...cur,
-          titulo: pCar.titulo || cur.titulo,
-          ultimoEnsayoRegistrado:
-            Math.max(cur.ultimoEnsayoRegistrado || 0, pCar.ultimoEnsayoRegistrado || 0) ||
-            undefined,
-        };
-      } else {
-        mergedCaratulas.push(pCar);
-      }
-    });
-
-    const existingHojas = existing.hojasResumen || [];
-    const parsedHojas = parsed.hojasResumen || [];
-    const mergedHojas =
-      parsedHojas.length > 0
-        ? [
-            ...parsedHojas,
-            ...existingHojas.filter(
-              (eh) => !parsedHojas.some((ph) => ph.numeroHoja === eh.numeroHoja)
-            ),
-          ].sort((a, b) => a.numeroHoja - b.numeroHoja)
-        : existingHojas;
-
-    return {
-      ...existing,
-      caratulas: mergedCaratulas,
-      hojasResumen: mergedHojas,
-    };
-  };
+  const mergeParsedIntoExistingObra = (existing: ObraItem, parsed: ObraItem): ObraItem =>
+    mergeParsedObraStructure(existing, parsed);
 
   const handleImportObraFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const parsedObra = await parseObraFromFile(file);
-      if (!parsedObra) {
-        onNotify('No se pudieron detectar carátulas en el archivo seleccionado');
-      } else {
+      if (parsedObra) {
         const existing = obras.find(
           (o) => o.nombre.trim().toUpperCase() === parsedObra.nombre.trim().toUpperCase()
         );
@@ -332,6 +302,26 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         onNotify(
           `Obra "${parsedObra.nombre}" importada: ${parsedObra.caratulas.length} carátula(s) y ${(parsedObra.hojasResumen || []).length} hoja(s) resumen`
         );
+      } else if (file.name.toLowerCase().endsWith('.pdf')) {
+        const pdfPlanilla = await parseCinterPdfPlanilla(file, blankReport);
+        if (!pdfPlanilla) {
+          onNotify('No se pudieron detectar carátulas ni datos válidos en el PDF seleccionado');
+        } else {
+          const outcome = applyImportedPdfsToObras(obras, [pdfPlanilla]);
+          onChangeObras(outcome.updatedObras);
+          if (outcome.targetObraId) {
+            setSelectedObraId(outcome.targetObraId);
+            setObraDetailTab('caratulas');
+            setSelectedCaratulaId(outcome.targetCaratulaId || null);
+          }
+          onNotify(
+            pdfPlanilla.identificacionExplicit
+              ? `Planilla PDF importada: ${pdfPlanilla.identificacionPieza}`
+              : `Carátula ${pdfPlanilla.caratula || 'A'} configurada desde planilla PDF`
+          );
+        }
+      } else {
+        onNotify('No se pudieron detectar carátulas en el archivo seleccionado');
       }
     } catch (err) {
       console.error('Error importando obra desde archivo', err);
@@ -351,9 +341,66 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     setIsImportingPdfs(true);
 
     try {
+      let workingObras = [...obras];
+      let coverCount = 0;
+      let coverAddedPiezasCount = 0;
+      const createdCoverObras: string[] = [];
+      const touchedCoverObraIds = new Set<string>();
+      const touchedCoverCarIds = new Set<string>();
       const parsed: ParsedPdfPlanillaResult[] = [];
+
       for (const f of files) {
         try {
+          const coverObra = await parseCaratulaCoverFromPdf(f);
+          if (coverObra) {
+            let targetIdx = -1;
+            if (scope?.fixedObraId) {
+              targetIdx = workingObras.findIndex((o) => o.id === scope.fixedObraId);
+            }
+            if (targetIdx === -1) {
+              targetIdx = workingObras.findIndex(
+                (o) => o.nombre.trim().toUpperCase() === coverObra.nombre.trim().toUpperCase()
+              );
+            }
+            if (targetIdx !== -1) {
+              const targetObra = workingObras[targetIdx];
+              const adjustedCover: ObraItem =
+                scope?.fixedCaratulaId && coverObra.caratulas.length === 1
+                  ? {
+                      ...coverObra,
+                      caratulas: coverObra.caratulas.map((c) => {
+                        const fixedCar = targetObra.caratulas.find(
+                          (tc) => tc.id === scope.fixedCaratulaId
+                        );
+                        return fixedCar ? { ...c, letra: fixedCar.letra } : c;
+                      }),
+                    }
+                  : coverObra;
+              const prevCount = targetObra.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
+              const merged = mergeParsedObraStructure(targetObra, adjustedCover);
+              const nextCount = merged.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
+              if (nextCount > prevCount) coverAddedPiezasCount += nextCount - prevCount;
+              workingObras[targetIdx] = merged;
+              touchedCoverObraIds.add(merged.id);
+              for (const pc of adjustedCover.caratulas) {
+                const mc = merged.caratulas.find(
+                  (c) => c.letra.trim().toUpperCase() === pc.letra.trim().toUpperCase()
+                );
+                if (mc) touchedCoverCarIds.add(mc.id);
+              }
+            } else {
+              workingObras = [coverObra, ...workingObras];
+              touchedCoverObraIds.add(coverObra.id);
+              coverObra.caratulas.forEach((c) => {
+                touchedCoverCarIds.add(c.id);
+                coverAddedPiezasCount += c.piezas.length;
+              });
+              createdCoverObras.push(coverObra.nombre);
+            }
+            coverCount++;
+            continue;
+          }
+
           const res = await parseCinterPdfPlanilla(f, blankReport);
           if (res) parsed.push(res);
         } catch (fileErr) {
@@ -361,37 +408,71 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         }
       }
 
-      if (parsed.length === 0) {
+      if (parsed.length === 0 && coverCount === 0) {
         onNotify('No se pudieron leer datos válidos de los archivos PDF seleccionados');
         return;
       }
 
-      const outcome = applyImportedPdfsToObras(obras, parsed, scope);
+      const outcome =
+        parsed.length > 0
+          ? applyImportedPdfsToObras(workingObras, parsed, scope)
+          : {
+              updatedObras: workingObras,
+              addedCount: 0,
+              updatedCount: 0,
+              configuredCaratulasCount: 0,
+              skippedLockedCount: 0,
+              createdObras: [],
+              createdCaratulas: [],
+              targetObraId:
+                touchedCoverObraIds.size === 1 ? Array.from(touchedCoverObraIds)[0] : null,
+              targetCaratulaId:
+                touchedCoverCarIds.size === 1 ? Array.from(touchedCoverCarIds)[0] : null,
+            };
+
       onChangeObras(outcome.updatedObras);
 
-      if (!scope?.fixedObraId && outcome.targetObraId) {
-        setSelectedObraId(outcome.targetObraId);
+      const finalTargetObraId =
+        outcome.targetObraId ||
+        (touchedCoverObraIds.size === 1 ? Array.from(touchedCoverObraIds)[0] : null);
+      const finalTargetCarId =
+        outcome.targetCaratulaId ||
+        (touchedCoverCarIds.size === 1 ? Array.from(touchedCoverCarIds)[0] : null);
+      const totalAddedPiezas = coverAddedPiezasCount + outcome.addedCount;
+
+      if (!scope?.fixedObraId && finalTargetObraId) {
+        setSelectedObraId(finalTargetObraId);
         setObraDetailTab('caratulas');
-        if (outcome.targetCaratulaId) {
-          setSelectedCaratulaId(outcome.targetCaratulaId);
+        if (finalTargetCarId && totalAddedPiezas + outcome.updatedCount > 0) {
+          setSelectedCaratulaId(finalTargetCarId);
         } else {
           setSelectedCaratulaId(null);
         }
-      } else if (scope?.fixedObraId && !scope?.fixedCaratulaId && outcome.targetCaratulaId) {
-        setSelectedCaratulaId(outcome.targetCaratulaId);
+      } else if (scope?.fixedObraId && !scope?.fixedCaratulaId && finalTargetCarId) {
+        if (totalAddedPiezas + outcome.updatedCount > 0) {
+          setSelectedCaratulaId(finalTargetCarId);
+        }
       }
 
+      const allCreatedObras = Array.from(
+        new Set([...createdCoverObras, ...outcome.createdObras])
+      );
+      const totalProcessed = parsed.length + coverCount;
       const parts: string[] = [];
-      if (outcome.addedCount > 0) parts.push(`${outcome.addedCount} pieza(s) agregada(s)`);
+      if (coverCount > 0) parts.push(`${coverCount} carátula(s)`);
+      if (outcome.configuredCaratulasCount > 0) {
+        parts.push(`${outcome.configuredCaratulasCount} plantilla(s)`);
+      }
+      if (totalAddedPiezas > 0) parts.push(`${totalAddedPiezas} pieza(s) agregada(s)`);
       if (outcome.updatedCount > 0) parts.push(`${outcome.updatedCount} actualizada(s)`);
       if (outcome.skippedLockedCount > 0) {
         parts.push(`${outcome.skippedLockedCount} aprobada(s) protegida(s)`);
       }
-      if (outcome.createdObras.length > 0) {
-        parts.push(`Obra creada: ${outcome.createdObras.join(', ')}`);
+      if (allCreatedObras.length > 0) {
+        parts.push(`Obra creada: ${allCreatedObras.join(', ')}`);
       }
       onNotify(
-        `PDFs procesados (${parsed.length}/${files.length}): ${parts.join(' · ') || 'Sin cambios'}`
+        `PDFs procesados (${totalProcessed}/${files.length}): ${parts.join(' · ') || 'Sin cambios'}`
       );
     } catch (err) {
       console.error('Error importando lote de PDFs', err);
@@ -415,12 +496,12 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         const merged = mergeParsedIntoExistingObra(selectedObra, parsed);
         updateObra(selectedObra.id, () => merged);
         onNotify(
-          `Control actualizado desde ${file.name}: ${(merged.hojasResumen || []).length} hoja(s) resumen`
+          `Control actualizado desde ${file.name}: ${merged.caratulas.length} carátula(s) y ${(merged.hojasResumen || []).length} hoja(s) resumen`
         );
       }
     } catch (err) {
       console.error('Error importando control de obra', err);
-      onNotify('Error al leer el archivo CSV/Excel');
+      onNotify('Error al leer el archivo seleccionado');
     } finally {
       e.target.value = '';
     }
@@ -457,7 +538,11 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
     updateObra(selectedObra.id, (o) => ({
       ...o,
-      caratulas: [...o.caratulas, newCar],
+      caratulas: [...o.caratulas, newCar].sort((a, b) =>
+        a.letra.trim().toUpperCase().localeCompare(b.letra.trim().toUpperCase(), 'es', {
+          numeric: true,
+        })
+      ),
     }));
 
     setNewCarLetra('');
@@ -690,6 +775,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
       let addedPiezasCount = 0;
       let updatedPiezasCount = 0;
+      let configuredCaratulasCount = 0;
       let skippedLockedCount = 0;
       let baseCaratulaCroquisCount = 0;
       let logosAssignedCount = 0;
@@ -768,14 +854,31 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               }
 
               if (targetIdx !== -1) {
+                const prevLetters = new Set(
+                  workingObras[targetIdx].caratulas.map((c) => c.letra.trim().toUpperCase())
+                );
                 const merged = mergeParsedObraStructure(workingObras[targetIdx], normalizedParsed);
                 workingObras[targetIdx] = merged;
                 touchedObraIds.add(merged.id);
+                for (const pc of normalizedParsed.caratulas) {
+                  const pLetter = pc.letra.trim().toUpperCase();
+                  const mc = merged.caratulas.find(
+                    (c) => c.letra.trim().toUpperCase() === pLetter
+                  );
+                  if (mc) touchedCaratulaIds.add(mc.id);
+                  if (!prevLetters.has(pLetter)) {
+                    createdCaratulas.push(`${merged.nombre}-${pLetter}`);
+                  }
+                }
                 recordSubtreeObra(folderCtx.parentSubtreeKey, merged.nombre);
               } else {
                 workingObras = [normalizedParsed, ...workingObras];
                 touchedObraIds.add(normalizedParsed.id);
                 createdObras.push(normalizedParsed.nombre);
+                for (const pc of normalizedParsed.caratulas) {
+                  touchedCaratulaIds.add(pc.id);
+                  createdCaratulas.push(`${normalizedParsed.nombre}-${pc.letra.trim().toUpperCase()}`);
+                }
                 recordSubtreeObra(folderCtx.parentSubtreeKey, normalizedParsed.nombre);
               }
             }
@@ -841,6 +944,71 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         }
 
         if (isPdfFile(file)) {
+          try {
+            const coverObra = await parseCaratulaCoverFromPdf(file);
+            if (coverObra) {
+              const resolvedName =
+                coverObra.nombre && coverObra.nombre !== 'OBRA IMPORTADA'
+                  ? coverObra.nombre
+                  : fbObra || coverObra.nombre;
+              const normalizedCover: ObraItem = { ...coverObra, nombre: resolvedName };
+
+              let targetIdx = -1;
+              if (scope?.fixedObraId) {
+                targetIdx = workingObras.findIndex((o) => o.id === scope.fixedObraId);
+              }
+              if (targetIdx === -1) {
+                targetIdx = workingObras.findIndex(
+                  (o) =>
+                    o.nombre.trim().toUpperCase() === normalizedCover.nombre.trim().toUpperCase()
+                );
+              }
+
+              if (targetIdx !== -1) {
+                const prevLetters = new Set(
+                  workingObras[targetIdx].caratulas.map((c) => c.letra.trim().toUpperCase())
+                );
+                const prevCount = workingObras[targetIdx].caratulas.reduce(
+                  (acc, c) => acc + c.piezas.length,
+                  0
+                );
+                const merged = mergeParsedObraStructure(workingObras[targetIdx], normalizedCover);
+                const nextCount = merged.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
+                if (nextCount > prevCount) {
+                  addedPiezasCount += nextCount - prevCount;
+                }
+                workingObras[targetIdx] = merged;
+                touchedObraIds.add(merged.id);
+                for (const pc of normalizedCover.caratulas) {
+                  const pLetter = pc.letra.trim().toUpperCase();
+                  const mc = merged.caratulas.find(
+                    (c) => c.letra.trim().toUpperCase() === pLetter
+                  );
+                  if (mc) touchedCaratulaIds.add(mc.id);
+                  if (!prevLetters.has(pLetter)) {
+                    createdCaratulas.push(`${merged.nombre}-${pLetter}`);
+                  }
+                }
+                configuredCaratulasCount++;
+                recordSubtreeObra(folderCtx.parentSubtreeKey, merged.nombre);
+              } else {
+                workingObras = [normalizedCover, ...workingObras];
+                touchedObraIds.add(normalizedCover.id);
+                createdObras.push(normalizedCover.nombre);
+                for (const pc of normalizedCover.caratulas) {
+                  touchedCaratulaIds.add(pc.id);
+                  addedPiezasCount += pc.piezas.length;
+                  createdCaratulas.push(`${normalizedCover.nombre}-${pc.letra.trim().toUpperCase()}`);
+                }
+                configuredCaratulasCount++;
+                recordSubtreeObra(folderCtx.parentSubtreeKey, normalizedCover.nombre);
+              }
+              continue;
+            }
+          } catch (err) {
+            console.error(`Error leyendo carátula PDF ${file.name}`, err);
+          }
+
           const baseCarMeta = parseCaratulaBaseImageFilename(file.name, fbObra);
           if (baseCarMeta) {
             try {
@@ -866,7 +1034,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
           try {
             const pdfRes = await parseCinterPdfPlanilla(file, blankReport);
-            if (pdfRes && (pdfRes.identificacionPieza || pdfRes.ensayoNumero)) {
+            if (pdfRes) {
               const normalizedRes: ParsedPdfPlanillaResult = {
                 ...pdfRes,
                 obra: pdfRes.obra || fbObra,
@@ -909,6 +1077,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         workingObras = pdfOutcome.updatedObras;
         addedPiezasCount += pdfOutcome.addedCount;
         updatedPiezasCount += pdfOutcome.updatedCount;
+        configuredCaratulasCount += pdfOutcome.configuredCaratulasCount;
         skippedLockedCount += pdfOutcome.skippedLockedCount;
         createdObras.push(...pdfOutcome.createdObras);
         createdCaratulas.push(...pdfOutcome.createdCaratulas);
@@ -918,7 +1087,13 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           const match = workingObras.find(
             (o) => o.nombre.trim().toUpperCase() === (p.obra || '').trim().toUpperCase()
           );
-          if (match) touchedObraIds.add(match.id);
+          if (match) {
+            touchedObraIds.add(match.id);
+            const mc = match.caratulas.find(
+              (c) => c.letra.trim().toUpperCase() === (p.caratula || '').trim().toUpperCase()
+            );
+            if (mc) touchedCaratulaIds.add(mc.id);
+          }
         }
       }
 
@@ -985,25 +1160,24 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           (c) => c.letra.trim().toUpperCase() === baseCar.caratulaLetra
         );
         if (carIdx === -1) {
-          const isEmpalme = baseCar.caratulaLetra === 'B';
           const newCar: CaratulaConfig = {
             id: `car-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             letra: baseCar.caratulaLetra,
-            titulo:
-              baseCar.caratulaLetra === 'A'
-                ? 'Cordones con soldadura P.C.'
-                : isEmpalme
-                ? 'Empalme a tope'
-                : `Alcance Carátula ${baseCar.caratulaLetra}`,
-            cordonesSoldaduraPC: !isEmpalme,
-            empalmeATope: isEmpalme,
+            titulo: `Alcance Carátula ${baseCar.caratulaLetra}`,
+            cordonesSoldaduraPC: false,
+            empalmeATope: false,
             croquisPiezaTipo: 'custom',
             croquisCustomImage: baseCar.imageDataUrl,
-            numeroDetalles: baseCar.numeroDetalles ?? (isEmpalme ? 2 : 4),
+            numeroDetalles: baseCar.numeroDetalles ?? 4,
             piezas: [],
           };
           nextCaratulas.push(newCar);
-          carIdx = nextCaratulas.length - 1;
+          nextCaratulas.sort((a, b) =>
+            a.letra.trim().toUpperCase().localeCompare(b.letra.trim().toUpperCase(), 'es', {
+              numeric: true,
+            })
+          );
+          carIdx = nextCaratulas.findIndex((c) => c.id === newCar.id);
           createdCaratulas.push(`${targetObra.nombre}-${baseCar.caratulaLetra}`);
         } else {
           nextCaratulas[carIdx] = {
@@ -1102,6 +1276,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       if (
         addedPiezasCount === 0 &&
         updatedPiezasCount === 0 &&
+        configuredCaratulasCount === 0 &&
         skippedLockedCount === 0 &&
         baseCaratulaCroquisCount === 0 &&
         logosAssignedCount === 0 &&
@@ -1122,12 +1297,17 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         const onlyObraId = Array.from(touchedObraIds)[0];
         setSelectedObraId(onlyObraId);
         setObraDetailTab('caratulas');
-        if (touchedCaratulaIds.size === 1) {
+        if (touchedCaratulaIds.size === 1 && addedPiezasCount + updatedPiezasCount > 0) {
           setSelectedCaratulaId(Array.from(touchedCaratulaIds)[0]);
         } else {
           setSelectedCaratulaId(null);
         }
-      } else if (scope?.fixedObraId && !scope?.fixedCaratulaId && touchedCaratulaIds.size === 1) {
+      } else if (
+        scope?.fixedObraId &&
+        !scope?.fixedCaratulaId &&
+        touchedCaratulaIds.size === 1 &&
+        addedPiezasCount + updatedPiezasCount > 0
+      ) {
         setSelectedCaratulaId(Array.from(touchedCaratulaIds)[0]);
       }
 
@@ -1137,6 +1317,9 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       }
       if (uniqueCreatedCaratulas.length > 0) {
         summaryParts.push(`${uniqueCreatedCaratulas.length} carátula(s)`);
+      }
+      if (configuredCaratulasCount > 0) {
+        summaryParts.push(`${configuredCaratulasCount} plantilla(s)/carátula(s)`);
       }
       if (addedPiezasCount > 0) {
         summaryParts.push(`${addedPiezasCount} pieza(s) agregada(s)`);
@@ -1204,6 +1387,15 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     const ident = newPiezaId.trim();
     if (!ident) return;
 
+    const variantEntries = Object.entries(selectedCaratula.templateVariants || {});
+    const resolvedBatchKey =
+      newPiezaBatchKey ||
+      (variantEntries.length === 1 ? variantEntries[0][0] : '') ||
+      undefined;
+    const variantTpl = resolvedBatchKey
+      ? selectedCaratula.templateVariants?.[resolvedBatchKey]
+      : undefined;
+
     const explicitUt = newPiezaUt.trim();
     const newPieza: PiezaItem = {
       id: `pieza-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1211,7 +1403,8 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       descripcion: newPiezaDesc.trim() || selectedCaratula.titulo,
       ensayoNumero: explicitUt,
       soldadorCuno: newPiezaSoldador.trim() || undefined,
-      lote: newPiezaLote.trim() || undefined,
+      lote: newPiezaLote.trim() || variantTpl?.lote || undefined,
+      ...(resolvedBatchKey ? { batchKey: resolvedBatchKey } : {}),
     };
 
     const nextPiezas = sortPiezasForCaratula([...selectedCaratula.piezas, newPieza]);
@@ -1224,6 +1417,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     setNewPiezaDesc('');
     setNewPiezaUt('');
     setNewPiezaSoldador('');
+    setNewPiezaBatchKey('');
     setManualNewSoldador(false);
     onNotify(
       explicitUt
@@ -1413,6 +1607,49 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
     });
   };
 
+  const handleCommitPiezaIdent = (piezaId: string, rawIdent: string) => {
+    setEditingIdentDraft(null);
+    if (!selectedObra || !selectedCaratula) return;
+    const target = selectedCaratula.piezas.find((p) => p.id === piezaId);
+    if (!target || isPiezaLocked(target)) return;
+
+    const trimmed = rawIdent.trim();
+    if (!trimmed) {
+      // Revert back to placeholder if cleared on blur
+      if (target.reportData?.identificacionPieza) {
+        const nextPiezas = selectedCaratula.piezas.map((p) =>
+          p.id === piezaId
+            ? {
+                ...p,
+                reportData: { ...p.reportData!, identificacionPieza: '' },
+              }
+            : p
+        );
+        handleUpdateCaratula(selectedObra.id, selectedCaratula.id, { piezas: nextPiezas });
+      }
+      return;
+    }
+
+    if (trimmed === target.identificacion && !isPendingPlaceholderIdent(target.identificacion)) {
+      return;
+    }
+
+    const nextPiezas = selectedCaratula.piezas.map((p) =>
+      p.id === piezaId
+        ? {
+            ...p,
+            identificacion: trimmed,
+            reportData: p.reportData
+              ? { ...p.reportData, identificacionPieza: trimmed }
+              : undefined,
+          }
+        : p
+    );
+    handleUpdateCaratula(selectedObra.id, selectedCaratula.id, {
+      piezas: nextPiezas,
+    });
+  };
+
   const handleUpdateHojaResumen = (
     obraId: string,
     hojaId: string,
@@ -1515,6 +1752,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       (p) => !p.reportData?.resultadoEnsayo
     ).length;
 
+    const thicknessSummary = getCaratulaThicknessSummary(selectedCaratula);
     const filteredPiezas = sortPiezasForCaratula(selectedCaratula.piezas).filter((p) => {
       const dict = p.reportData?.resultadoEnsayo || '';
       if (piezaStatusFilter === 'PENDIENTE' && dict !== '') return false;
@@ -1529,10 +1767,20 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
       if (!piezaSearch.trim()) return true;
       const q = piezaSearch.toLowerCase();
+      const esp = (
+        p.reportData?.espesoresEvaluados ||
+        (p.batchKey
+          ? selectedCaratula.templateVariants?.[p.batchKey]?.espesoresEvaluados
+          : '') ||
+        ''
+      ).toLowerCase();
+      const lote = (p.lote || p.reportData?.lote || '').toLowerCase();
       return (
         p.identificacion.toLowerCase().includes(q) ||
         p.descripcion.toLowerCase().includes(q) ||
         p.ensayoNumero.toLowerCase().includes(q) ||
+        esp.includes(q) ||
+        lote.includes(q) ||
         (p.reportData?.soldadorCuno || p.soldadorCuno || '').toLowerCase().includes(q)
       );
     });
@@ -1571,7 +1819,9 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 Carátula {selectedCaratula.letra}: {selectedCaratula.titulo}
               </h2>
               <span className="text-xs text-slate-500 tabular-nums">
-                {selectedCaratula.piezas.length} piezas · {approvedCount} aprobadas
+                {selectedCaratula.piezas.length} piezas
+                {selectedCaratula.cantidadPiezas ? ` (carátula: ${selectedCaratula.cantidadPiezas})` : ''}{' '}
+                · {approvedCount} aprobadas
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
@@ -1584,6 +1834,22 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               <span>
                 Croquis: {CROQUIS_LABELS[selectedCaratula.croquisPiezaTipo] || 'Croquis Personalizado'}
               </span>
+              {thicknessSummary.length > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-medium text-slate-700">
+                    Espesores:{' '}
+                    {thicknessSummary
+                      .map(
+                        (t) =>
+                          `${t.espesores} mm (${t.count > 0 ? `${t.count}` : 'plantilla'}${
+                            t.lote ? ` · Lote ${t.lote}` : ''
+                          })`
+                      )
+                      .join(' · ')}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -1839,14 +2105,42 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="block font-semibold text-slate-700 mb-1">Nº Lote</label>
-              <input
-                type="text"
-                value={newPiezaLote}
-                onChange={(e) => setNewPiezaLote(e.target.value)}
-                placeholder="Opcional"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
+              {Object.keys(selectedCaratula.templateVariants || {}).length > 1 ? (
+                <>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Espesor / Lote
+                  </label>
+                  <select
+                    value={newPiezaBatchKey}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNewPiezaBatchKey(val);
+                      const vt = selectedCaratula.templateVariants?.[val];
+                      if (vt?.lote) setNewPiezaLote(vt.lote);
+                    }}
+                    className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-slate-800 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  >
+                    <option value="">Seleccionar espesor...</option>
+                    {Object.entries(selectedCaratula.templateVariants || {}).map(([bKey, tpl]) => (
+                      <option key={bKey} value={bKey}>
+                        {tpl.espesoresEvaluados ? `${tpl.espesoresEvaluados} mm` : bKey}
+                        {tpl.lote ? ` · Lote ${tpl.lote}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : (
+                <>
+                  <label className="block font-semibold text-slate-700 mb-1">Nº Lote</label>
+                  <input
+                    type="text"
+                    value={newPiezaLote}
+                    onChange={(e) => setNewPiezaLote(e.target.value)}
+                    placeholder="Opcional"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </>
+              )}
             </div>
             <div className="sm:col-span-2">
               <div className="flex items-center justify-between mb-1">
@@ -2074,6 +2368,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                     <th className="py-2.5 px-4 w-24">UT Nº</th>
                     <th className="py-2.5 px-4">Identificación</th>
                     <th className="py-2.5 px-4">Descripción</th>
+                    <th className="py-2.5 px-4">Espesor / Lote</th>
                     <th className="py-2.5 px-4">Soldador</th>
                     <th className="py-2.5 px-4">Dictamen</th>
                     <th className="py-2.5 px-4">Fechas</th>
@@ -2089,6 +2384,33 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                     const isCurrent = activePiezaId === pieza.id;
                     const evaluated = isPiezaEvaluada(pieza);
                     const locked = isPiezaLocked(pieza);
+                    const isPlaceholder = isPendingPlaceholderIdent(pieza.identificacion);
+                    const isEditingIdent = editingIdentDraft?.id === pieza.id;
+                    const identInputValue = isEditingIdent
+                      ? editingIdentDraft.value
+                      : isPlaceholder
+                      ? ''
+                      : pieza.identificacion;
+                    const batchTpl = pieza.batchKey
+                      ? selectedCaratula.templateVariants?.[pieza.batchKey]
+                      : undefined;
+                    const piezaEspesor = (
+                      pieza.reportData?.espesoresEvaluados ||
+                      batchTpl?.espesoresEvaluados ||
+                      selectedCaratula.templateDefaults?.espesoresEvaluados ||
+                      ''
+                    ).trim();
+                    const piezaLote = (
+                      pieza.lote ||
+                      pieza.reportData?.lote ||
+                      batchTpl?.lote ||
+                      ''
+                    ).trim();
+                    const piezaSumLong = (
+                      pieza.reportData?.sumatoriaLongitudSoldadura ||
+                      batchTpl?.sumatoriaLongitudSoldadura ||
+                      ''
+                    ).trim();
 
                     return (
                       <tr
@@ -2130,9 +2452,54 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                             }`}
                           />
                         </td>
-                        <td className="py-3 px-4 font-bold text-slate-900">
+                        <td className="py-2.5 px-4">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span>{pieza.identificacion}</span>
+                            <input
+                              type="text"
+                              value={identInputValue}
+                              disabled={locked}
+                              onFocus={() =>
+                                setEditingIdentDraft({
+                                  id: pieza.id,
+                                  value: isPlaceholder ? '' : pieza.identificacion,
+                                })
+                              }
+                              onChange={(e) =>
+                                setEditingIdentDraft({ id: pieza.id, value: e.target.value })
+                              }
+                              onBlur={() =>
+                                handleCommitPiezaIdent(
+                                  pieza.id,
+                                  editingIdentDraft?.id === pieza.id
+                                    ? editingIdentDraft.value
+                                    : identInputValue
+                                )
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  (e.currentTarget as HTMLInputElement).blur();
+                                } else if (e.key === 'Escape') {
+                                  setEditingIdentDraft(null);
+                                  (e.currentTarget as HTMLInputElement).blur();
+                                }
+                              }}
+                              placeholder={`${pieza.identificacion} · código`}
+                              aria-label={`Identificación para ${pieza.identificacion}`}
+                              title={
+                                locked
+                                  ? `Pieza aprobada: ${pieza.identificacion}`
+                                  : isPlaceholder
+                                  ? 'Escribí el código real de la pieza cuando se defina el aprovechamiento (o completalo dentro de Editar Planilla)'
+                                  : 'Clic para editar la identificación de la pieza'
+                              }
+                              className={`w-36 rounded px-2 py-1 text-xs focus:outline-none border ${
+                                locked
+                                  ? 'bg-transparent border-transparent font-bold text-slate-900 cursor-not-allowed'
+                                  : isPlaceholder
+                                  ? 'border-dashed border-slate-300 bg-slate-50/70 text-slate-900 font-semibold placeholder:text-slate-500 placeholder:italic placeholder:font-normal hover:border-blue-400 focus:border-solid focus:border-blue-500 focus:bg-white'
+                                  : 'bg-transparent border-transparent font-bold text-slate-900 hover:border-slate-300 focus:border-blue-500 focus:bg-white'
+                              }`}
+                            />
                             {pieza.reportData?.croquisCustomImage && (
                               <span
                                 title="Esta pieza ya tiene su imagen de croquis asignada"
@@ -2145,6 +2512,26 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                           </div>
                         </td>
                         <td className="py-3 px-4 text-slate-600">{pieza.descripcion}</td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          {piezaEspesor || piezaLote ? (
+                            <div className="space-y-0.5">
+                              {piezaEspesor && (
+                                <div className="font-mono font-semibold text-slate-800">
+                                  {piezaEspesor} mm
+                                </div>
+                              )}
+                              {(piezaLote || piezaSumLong) && (
+                                <div className="text-[10.5px] text-slate-500 tabular-nums">
+                                  {piezaLote ? `Lote ${piezaLote}` : ''}
+                                  {piezaLote && piezaSumLong ? ' · ' : ''}
+                                  {piezaSumLong ? `${piezaSumLong} mm` : ''}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </td>
                         <td className="py-3 px-4 text-slate-600">
                           {pieza.reportData?.soldadorCuno || pieza.soldadorCuno || '-'}
                         </td>
@@ -2314,7 +2701,10 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       );
     }
 
-    const totalPiezas = selectedObra.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
+    const totalPiezas = selectedObra.caratulas.reduce(
+      (acc, c) => acc + Math.max(c.piezas.length, c.cantidadPiezas || 0),
+      0
+    );
 
     return (
       <div className="w-full max-w-6xl mx-auto space-y-5 pb-12">
@@ -2360,7 +2750,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                       Obra: {selectedObra.nombre}
                     </h2>
                     <span className="text-xs text-slate-500 tabular-nums">
-                      {selectedObra.caratulas.length} carátulas · {totalPiezas} piezas cargadas ·{' '}
+                      {selectedObra.caratulas.length} carátulas · {totalPiezas} piezas ·{' '}
                       {hojasList.length} hojas resumen
                     </span>
                   </div>
@@ -2535,7 +2925,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 <input
                   ref={controlFileInputRef}
                   type="file"
-                  accept=".csv,.xlsx,.xls,.txt,.tsv"
+                  accept=".csv,.xlsx,.xls,.txt,.tsv,.pdf,application/pdf"
                   className="hidden"
                   onChange={handleImportControlIntoSelectedObra}
                 />
@@ -2705,7 +3095,13 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                           <td className="py-2.5 px-3 text-slate-800 font-medium">
                             <div>{car.titulo}</div>
                             <div className="text-[10.5px] text-slate-500 mt-0.5">
-                              {car.piezas.length} piezas · Próximo UT Nº {getNextUtNumber(car)}
+                              {car.piezas.length > 0 || !car.cantidadPiezas
+                                ? `${car.piezas.length} piezas`
+                                : `${car.cantidadPiezas} piezas (carátula)`}
+                              {car.piezas.length > 0 && car.cantidadPiezas
+                                ? ` / ${car.cantidadPiezas} carátula`
+                                : ''}{' '}
+                              · Próximo UT Nº {getNextUtNumber(car)}
                             </div>
                           </td>
                           <td className="py-2.5 px-3 text-center">
@@ -3205,6 +3601,26 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                             </span>
                           )}
                         </div>
+
+                        {(() => {
+                          const carThicknesses = getCaratulaThicknessSummary(car);
+                          if (carThicknesses.length === 0) return null;
+                          return (
+                            <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 tabular-nums">
+                              <span className="font-semibold text-slate-700">Espesores: </span>
+                              <span>
+                                {carThicknesses
+                                  .map(
+                                    (t) =>
+                                      `${t.espesores} mm (${
+                                        t.count > 0 ? `${t.count}` : 'plantilla'
+                                      }${t.lote ? ` · Lote ${t.lote}` : ''})`
+                                  )
+                                  .join(' · ')}
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Progress + Footer action */}
@@ -3268,7 +3684,30 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
                         <div className="flex flex-wrap items-center justify-between gap-2.5">
                           <div className="text-xs text-slate-600 tabular-nums">
-                            <span className="font-bold text-slate-900">{totalCarPiezas}</span> piezas
+                            {totalCarPiezas > 0 || !car.cantidadPiezas ? (
+                              <>
+                                <span className="font-bold text-slate-900">{totalCarPiezas}</span> piezas
+                                {car.cantidadPiezas ? (
+                                  <span className="text-slate-500">
+                                    {' '}
+                                    ({car.cantidadPiezas} carátula)
+                                  </span>
+                                ) : null}
+                              </>
+                            ) : (
+                              <>
+                                <span className="font-bold text-slate-900">
+                                  {car.cantidadPiezas}
+                                </span>{' '}
+                                piezas (carátula)
+                                {car.cantidadEvaluar ? (
+                                  <span className="text-slate-500">
+                                    {' '}
+                                    · {car.cantidadEvaluar} a eval.
+                                  </span>
+                                ) : null}
+                              </>
+                            )}
                             <span className="mx-1.5">·</span>
                             <span className="font-semibold text-emerald-700">{aprobadas}</span> aprobadas
                             <span className="mx-1.5">·</span>
@@ -3424,15 +3863,15 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
             type="button"
             onClick={() => obraFileInputRef.current?.click()}
             className="inline-flex items-center gap-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0"
-            title="Importar estructura de Obra y Carátulas desde CSV o Excel"
+            title="Importar estructura de Obra y Carátulas desde CSV, Excel o PDF"
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-            <span>CSV / Excel</span>
+            <span>CSV / Excel / PDF</span>
           </button>
           <input
             ref={obraFileInputRef}
             type="file"
-            accept=".csv,.xlsx,.xls,.txt,.tsv"
+            accept=".csv,.xlsx,.xls,.txt,.tsv,.pdf,application/pdf"
             className="hidden"
             onChange={handleImportObraFile}
           />
@@ -3663,7 +4102,10 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
               obra.caratulas.length > 0
                 ? obra.caratulas.map((c) => c.letra).join(' - ')
                 : 'Sin carátulas';
-            const totalPiezas = obra.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
+            const totalPiezas = obra.caratulas.reduce(
+              (acc, c) => acc + Math.max(c.piezas.length, c.cantidadPiezas || 0),
+              0
+            );
             const aprobadas = obra.caratulas.reduce(
               (acc, c) =>
                 acc +

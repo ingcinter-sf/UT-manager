@@ -13,6 +13,7 @@ import {
   SoldadorManualRecord,
   SoldadorOption,
 } from './types';
+import { blankReport } from './initialData';
 export type { SoldadorOption } from './types';
 
 /**
@@ -761,6 +762,85 @@ export const normalizeCroquisPiezaTipo = (
   return 'custom';
 };
 
+export const isPendingPlaceholderIdent = (ident?: string): boolean =>
+  /^Pendiente\s*#\d+$/i.test((ident || '').trim());
+
+export interface CaratulaThicknessSummaryItem {
+  batchKey: string;
+  espesores: string;
+  lote: string;
+  count: number;
+  sumatoriaLongitud?: string;
+}
+
+export const getCaratulaThicknessSummary = (
+  caratula: CaratulaConfig
+): CaratulaThicknessSummaryItem[] => {
+  const byKey = new Map<string, CaratulaThicknessSummaryItem>();
+  const variants = caratula.templateVariants || {};
+
+  for (const p of caratula.piezas) {
+    const vTpl = p.batchKey ? variants[p.batchKey] : undefined;
+    const esp = (
+      p.reportData?.espesoresEvaluados ||
+      vTpl?.espesoresEvaluados ||
+      caratula.templateDefaults?.espesoresEvaluados ||
+      ''
+    ).trim();
+    const lote = (p.lote || p.reportData?.lote || vTpl?.lote || '').trim();
+    const sum = (
+      p.reportData?.sumatoriaLongitudSoldadura ||
+      vTpl?.sumatoriaLongitudSoldadura ||
+      ''
+    ).trim();
+    const key = p.batchKey || `${esp}::${lote}`;
+    if (!esp && !vTpl) continue;
+    const prev = byKey.get(key);
+    if (prev) {
+      prev.count += 1;
+    } else {
+      byKey.set(key, {
+        batchKey: key,
+        espesores: esp,
+        lote,
+        count: 1,
+        ...(sum ? { sumatoriaLongitud: sum } : {}),
+      });
+    }
+  }
+
+  for (const [bKey, tpl] of Object.entries(variants)) {
+    const esp = (tpl.espesoresEvaluados || '').trim();
+    if (!esp) continue;
+    if (!byKey.has(bKey)) {
+      const lote = (tpl.lote || '').trim();
+      byKey.set(bKey, {
+        batchKey: bKey,
+        espesores: esp,
+        lote,
+        count: 0,
+        ...(tpl.sumatoriaLongitudSoldadura
+          ? { sumatoriaLongitud: tpl.sumatoriaLongitudSoldadura }
+          : {}),
+      });
+    }
+  }
+
+  if (byKey.size === 0 && caratula.templateDefaults?.espesoresEvaluados) {
+    byKey.set('__default__', {
+      batchKey: '__default__',
+      espesores: caratula.templateDefaults.espesoresEvaluados.trim(),
+      lote: (caratula.templateDefaults.lote || '').trim(),
+      count: caratula.piezas.length || caratula.cantidadPiezas || 0,
+      ...(caratula.templateDefaults.sumatoriaLongitudSoldadura
+        ? { sumatoriaLongitud: caratula.templateDefaults.sumatoriaLongitudSoldadura }
+        : {}),
+    });
+  }
+
+  return Array.from(byKey.values());
+};
+
 export const buildReportForPieza = (
   obra: ObraItem,
   caratula: CaratulaConfig,
@@ -774,11 +854,14 @@ export const buildReportForPieza = (
       resolvedSoldadores.length > 0
         ? formatSoldadoresLabel(resolvedSoldadores)
         : pieza.reportData.soldadorCuno || pieza.soldadorCuno || '';
+    const resolvedIdent = isPendingPlaceholderIdent(pieza.identificacion)
+      ? (pieza.reportData.identificacionPieza || '').trim()
+      : pieza.identificacion;
     return {
       ...pieza.reportData,
       obra: obra.nombre,
       caratula: caratula.letra,
-      identificacionPieza: pieza.identificacion,
+      identificacionPieza: resolvedIdent,
       descripcionPieza: pieza.descripcion || pieza.reportData.descripcionPieza,
       ensayoNumero: pieza.ensayoNumero || pieza.reportData.ensayoNumero,
       soldadorCuno: resolvedSoldadorStr,
@@ -796,35 +879,45 @@ export const buildReportForPieza = (
     };
   }
 
+  const tpl =
+    (pieza.batchKey && caratula.templateVariants?.[pieza.batchKey]) ||
+    caratula.templateDefaults;
   const initialSoldadores = parseSoldadoresFromString(pieza.soldadorCuno);
+  const baseDetails =
+    caratula.numeroDetalles || tpl?.numeroDetalles || (caratula.empalmeATope ? 3 : baseBlankReport.numeroDetalles);
+  const resolvedIdent = isPendingPlaceholderIdent(pieza.identificacion)
+    ? ''
+    : pieza.identificacion;
   return {
     ...baseBlankReport,
+    ...(tpl || {}),
     obra: obra.nombre,
     caratula: caratula.letra,
-    identificacionPieza: pieza.identificacion,
-    descripcionPieza: pieza.descripcion || caratula.titulo,
+    identificacionPieza: resolvedIdent,
+    descripcionPieza: pieza.descripcion || tpl?.descripcionPieza || caratula.titulo,
     ensayoNumero: pieza.ensayoNumero,
     soldadorCuno:
       initialSoldadores.length > 0
         ? formatSoldadoresLabel(initialSoldadores)
         : pieza.soldadorCuno || '',
     soldadoresInvolucrados: initialSoldadores,
-    lote: pieza.lote || '',
+    lote: pieza.lote || tpl?.lote || '',
     fechaReparacion: pieza.fechaReparacion || '',
     cordonesSoldaduraPC: caratula.cordonesSoldaduraPC,
     empalmeATope: caratula.empalmeATope,
     lugarEnsayoTexto:
       caratula.empalmeATope && !caratula.cordonesSoldaduraPC
         ? 'Empalme a tope'
-        : baseBlankReport.lugarEnsayoTexto,
+        : caratula.cordonesSoldaduraPC && !caratula.empalmeATope
+        ? 'Cordones de soldadura con PC'
+        : tpl?.lugarEnsayoTexto || baseBlankReport.lugarEnsayoTexto,
     croquisPiezaTipo: normalizeCroquisPiezaTipo(
-      caratula.croquisPiezaTipo,
+      tpl?.croquisCustomImage ? 'custom' : caratula.croquisPiezaTipo,
       caratula.empalmeATope,
-      Boolean(caratula.croquisCustomImage)
+      Boolean(tpl?.croquisCustomImage || caratula.croquisCustomImage)
     ),
-    croquisCustomImage: caratula.croquisCustomImage ?? null,
-    numeroDetalles:
-      caratula.numeroDetalles || (caratula.empalmeATope ? 3 : baseBlankReport.numeroDetalles),
+    croquisCustomImage: tpl?.croquisCustomImage ?? caratula.croquisCustomImage ?? null,
+    numeroDetalles: baseDetails,
     indicacionesNoRelevantes: 'SI',
     palpadorNormalEvaluacion: 'aceptable',
     resultadoEnsayo: '',
@@ -1364,28 +1457,28 @@ export const downloadPiezasTemplateCsv = (caratulaLetra: string, defaultDesc: st
   URL.revokeObjectURL(url);
 };
 
-export const parseObraFromFile = async (file: File): Promise<ObraItem | null> => {
-  const name = file.name.toLowerCase();
-  let rows: string[][] = [];
+export const isGenericCaratulaTitle = (titulo?: string): boolean => {
+  const n = normalizeHeaderKey(titulo || '');
+  return (
+    !n ||
+    n.startsWith('alcance caratula') ||
+    n === 'empalme a tope' ||
+    n === 'cordones con soldadura p.c.' ||
+    n === 'cordones con soldadura pc' ||
+    n === 'cordones de soldadura con pc' ||
+    n === 'soldaduras con pc' ||
+    n === 'tope'
+  );
+};
 
-  if (name.endsWith('.csv') || name.endsWith('.txt') || name.endsWith('.tsv')) {
-    const rawText = (await file.text()).replace(/^\uFEFF/, '');
-    const lines = rawText.split(/\r?\n/);
-    const sample = lines.slice(0, 5).join('\n');
-    const delimiter = sample.includes(';') ? ';' : sample.includes('\t') ? '\t' : ',';
-    rows = lines.map((line) => line.split(delimiter).map((c) => c.trim()));
-  } else {
-    const buffer = await file.arrayBuffer();
-    const workbook = XLSX.read(buffer, { type: 'array' });
-    const firstSheetName = workbook.SheetNames[0];
-    if (!firstSheetName) return null;
-    const sheet = workbook.Sheets[firstSheetName];
-    const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 });
-    rows = rawRows.map((r) =>
-      Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : []
-    );
-  }
+const sumLoteMap = (map?: Record<string, number>): number | undefined => {
+  if (!map) return undefined;
+  const vals = Object.values(map).filter((v) => typeof v === 'number' && !isNaN(v) && v > 0);
+  if (vals.length === 0) return undefined;
+  return vals.reduce((acc, v) => acc + v, 0);
+};
 
+const parseControlSheetRows = (rows: string[][], fallbackFileName: string): ObraItem | null => {
   if (rows.length === 0) return null;
 
   // Find header row with CARATULA and DESCRIPCION (+ optional ULTIMO ENSAYO & right-side HOJAS table)
@@ -1401,8 +1494,17 @@ export const parseObraFromFile = async (file: File): Promise<ObraItem | null> =>
   let mesCol = -1;
 
   for (let i = 0; i < Math.min(rows.length, 15); i++) {
-    const norm = rows[i].map(normalizeHeaderKey);
-    const cIdx = norm.findIndex((h) => h === 'caratula' || h.startsWith('caratula'));
+    const rawRow = rows[i];
+    const norm = rawRow.map(normalizeHeaderKey);
+    const looksLikeCoverForm = norm.some(
+      (h) => h.includes('tipo pieza') || h.includes('cantidad a evaluar') || h === 'n lote' || h === 'nro lote'
+    );
+    if (looksLikeCoverForm) continue;
+
+    const cIdx = norm.findIndex((h, idx) => {
+      const raw = (rawRow[idx] || '').trim();
+      return !raw.endsWith(':') && (h === 'caratula' || h.startsWith('caratula'));
+    });
     const dIdx = norm.findIndex((h) => h.includes('descripcion') || h.includes('detalle'));
     if (cIdx !== -1 && dIdx !== -1) {
       headerRowIdx = i;
@@ -1441,18 +1543,19 @@ export const parseObraFromFile = async (file: File): Promise<ObraItem | null> =>
     }
   }
 
+  if (headerRowIdx === -1) return null;
+
   // Obra name: first non-empty cell before header row, or filename fallback
   let obraNombre = '';
-  const limitRow = headerRowIdx > 0 ? headerRowIdx : Math.min(rows.length, 3);
-  for (let i = 0; i < limitRow; i++) {
+  for (let i = 0; i < headerRowIdx; i++) {
     const firstNonEmpty = rows[i].find((c) => c.length > 0);
     if (firstNonEmpty) {
-      obraNombre = firstNonEmpty.toUpperCase();
+      obraNombre = firstNonEmpty.replace(/^OBRA\s*:\s*/i, '').trim().toUpperCase();
       break;
     }
   }
   if (!obraNombre) {
-    obraNombre = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').toUpperCase();
+    obraNombre = fallbackFileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').toUpperCase();
   }
 
   // Collect carátulas & merge continuation description rows (e.g. "(HEB300)", "(e= 4,8 y 9,5 mm)")
@@ -1462,7 +1565,7 @@ export const parseObraFromFile = async (file: File): Promise<ObraItem | null> =>
     ultimoEnsayo?: number;
   }> = [];
   const hojasResumen: HojaResumenItem[] = [];
-  const startDataIdx = headerRowIdx !== -1 ? headerRowIdx + 1 : 1;
+  const startDataIdx = headerRowIdx + 1;
 
   for (let i = startDataIdx; i < rows.length; i++) {
     const row = rows[i];
@@ -1569,6 +1672,642 @@ export const parseObraFromFile = async (file: File): Promise<ObraItem | null> =>
     caratulas,
     hojasResumen: enrichedHojas,
   };
+};
+
+const buildCaratulaLoteKey = (lote: string, docName: string): string => {
+  const cleanLote = lote.trim() || 'SN';
+  const stem = docName
+    .replace(/\.[^.]+$/, '')
+    .replace(/_[0-9a-f]{8}$/i, '')
+    .replace(/[\s_-]+/g, '_')
+    .toUpperCase();
+  return stem ? `${cleanLote}::${stem}` : lote.trim() || '__default__';
+};
+
+const extractBatchSignature = (docName: string, lote: string): string => {
+  const cleanStem = docName
+    .replace(/\.[^.]+$/, '')
+    .replace(/_[0-9a-f]{8}$/i, '')
+    .replace(/[\s-]+/g, '_')
+    .toUpperCase();
+  const loteSuffixMatch = cleanStem.match(/(?:^|_)LOTE_(\d+(?:_\d+)?)(?:$|_)/);
+  if (loteSuffixMatch) {
+    return `LOTE_${loteSuffixMatch[1]}`;
+  }
+  const cleanLote = lote.trim();
+  if (cleanLote) {
+    return `LOTE_${cleanLote.replace(/[\s-]+/g, '_').toUpperCase()}`;
+  }
+  return cleanStem || 'DEFAULT';
+};
+
+const createPendingBatchPiezas = (
+  count: number,
+  descripcion: string,
+  lote: string,
+  batchKey: string
+): PiezaItem[] => {
+  const safeCount = Math.min(Math.max(0, count), 500);
+  const stamp = Date.now();
+  return Array.from({ length: safeCount }, (_, idx) => ({
+    id: `pieza-${stamp}-${batchKey}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+    identificacion: `Pendiente #${idx + 1}`,
+    descripcion,
+    ensayoNumero: '',
+    ...(lote.trim() ? { lote: lote.trim() } : {}),
+    batchKey,
+  }));
+};
+
+const parseExcelCaratulaCoverSheet = (
+  rows: string[][],
+  fallbackFileName: string,
+  sheetKey?: string
+): ObraItem | null => {
+  if (rows.length === 0) return null;
+  const topRows = rows.slice(0, 20);
+  const topNormText = normalizeHeaderKey(topRows.map((r) => r.join(' ')).join('\n'));
+  const isCover =
+    topNormText.includes('caratula') &&
+    (topNormText.includes('tipo pieza') ||
+      (topNormText.includes('cantidad') &&
+        (topNormText.includes('tope') || topNormText.includes('soldaduras con pc'))));
+  if (!isCover) return null;
+
+  let obraNombre = '';
+  let caratulaLetra = '';
+  let lote = '';
+  let tipoPieza = '';
+  let cantidad = 0;
+  let cantidadEvaluar = 0;
+  let hasTopeX = false;
+  let hasPcX = false;
+
+  const findNextNonEmpty = (row: string[], startIdx: number): string => {
+    for (let j = startIdx + 1; j < row.length; j++) {
+      const v = (row[j] || '').trim();
+      if (v) return v;
+    }
+    return '';
+  };
+
+  for (let i = 0; i < topRows.length; i++) {
+    const row = topRows[i];
+    for (let j = 0; j < row.length; j++) {
+      const cell = (row[j] || '').trim();
+      if (!cell) continue;
+      const norm = normalizeHeaderKey(cell).replace(/[:º°.\s]+/g, ' ').trim();
+
+      if (!obraNombre && (norm === 'obra' || norm.startsWith('obra '))) {
+        const inlineM = cell.match(/^obra\s*:\s*(.+)$/i);
+        const raw = inlineM ? inlineM[1].trim() : findNextNonEmpty(row, j);
+        if (raw && !normalizeHeaderKey(raw).includes('hoja')) {
+          obraNombre = raw.toUpperCase();
+        }
+      }
+
+      if (norm === 'tope' || norm.includes('tope')) {
+        const prev = j > 0 ? (row[j - 1] || '').trim().toUpperCase() : '';
+        if (prev === 'X' || /^\[\s*X\s*\]\s*TOPE/i.test(cell) || /^X\s+TOPE/i.test(cell)) {
+          hasTopeX = true;
+        }
+      }
+      if (norm.includes('soldaduras con pc')) {
+        const prev = j > 0 ? (row[j - 1] || '').trim().toUpperCase() : '';
+        if (
+          prev === 'X' ||
+          /^\[\s*X\s*\]\s*SOLDADURAS/i.test(cell) ||
+          /^X\s+SOLDADURAS/i.test(cell)
+        ) {
+          hasPcX = true;
+        }
+      }
+
+      if (!caratulaLetra && (norm === 'caratula' || norm.startsWith('caratula '))) {
+        const colonIdx = cell.indexOf(':');
+        const afterColon = colonIdx !== -1 ? cell.slice(colonIdx + 1).trim() : '';
+        const raw = afterColon || findNextNonEmpty(row, j);
+        const cleaned = raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        if (cleaned && /^[A-Z0-9]{1,3}$/.test(cleaned) && !['UT', 'TOPE'].includes(cleaned)) {
+          caratulaLetra = cleaned;
+        }
+      }
+
+      if (!lote && (norm === 'n lote' || norm === 'nro lote' || norm === 'lote' || norm.includes('lote'))) {
+        const colonIdx = cell.indexOf(':');
+        const afterColon = colonIdx !== -1 ? cell.slice(colonIdx + 1).trim() : '';
+        const raw = afterColon || findNextNonEmpty(row, j);
+        if (raw && !normalizeHeaderKey(raw).includes('tipo pieza')) {
+          lote = raw;
+        }
+      }
+
+      if (!tipoPieza && norm.includes('tipo pieza')) {
+        const colonIdx = cell.indexOf(':');
+        const afterColon = colonIdx !== -1 ? cell.slice(colonIdx + 1).trim() : '';
+        const raw = afterColon || findNextNonEmpty(row, j);
+        if (raw && !/^\d+$/.test(raw)) {
+          tipoPieza = raw;
+        }
+      }
+
+      if (norm === 'cantidad' || (norm.startsWith('cantidad ') && !norm.includes('evaluar'))) {
+        const colonIdx = cell.indexOf(':');
+        const afterColon = colonIdx !== -1 ? cell.slice(colonIdx + 1).trim() : '';
+        const raw = afterColon || findNextNonEmpty(row, j);
+        const num = parseInt(raw, 10);
+        if (!isNaN(num) && num > 0) cantidad = num;
+      }
+
+      if (norm.includes('cantidad a evaluar')) {
+        const colonIdx = cell.indexOf(':');
+        const afterColon = colonIdx !== -1 ? cell.slice(colonIdx + 1).trim() : '';
+        const raw = afterColon || findNextNonEmpty(row, j);
+        const num = parseInt(raw, 10);
+        if (!isNaN(num) && num > 0) cantidadEvaluar = num;
+      }
+    }
+  }
+
+  if (!caratulaLetra) return null;
+  if (!obraNombre) {
+    obraNombre = fallbackFileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').toUpperCase();
+  }
+
+  const lowerTipo = normalizeHeaderKey(tipoPieza);
+  let empalmeATope = hasTopeX;
+  let cordonesSoldaduraPC = hasPcX;
+  if (!hasTopeX && !hasPcX) {
+    if (lowerTipo.includes('empalme') || lowerTipo.includes('tope')) {
+      empalmeATope = true;
+    } else if (lowerTipo.includes('pc') || lowerTipo.includes('p.c') || lowerTipo.includes('cordon')) {
+      cordonesSoldaduraPC = true;
+    }
+  }
+
+  const titulo =
+    tipoPieza ||
+    (empalmeATope && !cordonesSoldaduraPC
+      ? 'Empalme a tope'
+      : cordonesSoldaduraPC && !empalmeATope
+      ? 'Cordones con soldadura P.C.'
+      : `Alcance Carátula ${caratulaLetra}`);
+
+  const docRef = sheetKey ? `${fallbackFileName}_${sheetKey}` : fallbackFileName;
+  const loteKey = buildCaratulaLoteKey(lote, docRef);
+  const batchKey = extractBatchSignature(docRef, lote);
+  const pendingPiezas =
+    cantidad > 0 ? createPendingBatchPiezas(cantidad, tipoPieza || titulo, lote, batchKey) : [];
+  const today = new Date().toLocaleDateString('es-AR', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+
+  return {
+    id: `obra-${Date.now()}`,
+    nombre: obraNombre,
+    estado: 'PLANIFICACION',
+    fechaCreacion: today,
+    caratulas: [
+      {
+        id: `car-${Date.now()}-0`,
+        letra: caratulaLetra,
+        titulo,
+        cordonesSoldaduraPC,
+        empalmeATope,
+        croquisPiezaTipo: empalmeATope && !cordonesSoldaduraPC ? 'empalme_tope_wah' : 'custom',
+        croquisCustomImage: null,
+        numeroDetalles: empalmeATope && !cordonesSoldaduraPC ? 3 : 4,
+        ...(cantidad > 0
+          ? { cantidadPiezas: cantidad, loteQuantities: { [loteKey]: cantidad } }
+          : {}),
+        ...(cantidadEvaluar > 0
+          ? { cantidadEvaluar, loteEvalQuantities: { [loteKey]: cantidadEvaluar } }
+          : {}),
+        piezas: pendingPiezas,
+      },
+    ],
+    hojasResumen: [],
+  };
+};
+
+export const parseCaratulaCoverFromPdf = async (file: File): Promise<ObraItem | null> => {
+  const arrayBuffer = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) }).promise;
+  if (pdf.numPages < 1) return null;
+
+  const page1 = await pdf.getPage(1);
+  const page1Rows = await extractPdfTextRows(page1);
+  if (page1Rows.length === 0) return null;
+
+  const fullText = page1Rows.map((r) => r.text).join('\n');
+  const normFull = normalizeHeaderKey(fullText);
+
+  // Exclude UT planillas and non-cover PDFs
+  if (
+    normFull.includes('planilla registro perteneciente') ||
+    normFull.includes('tabla registro ensayo') ||
+    normFull.includes('rfa 09 52')
+  ) {
+    return null;
+  }
+
+  const hasCoverMarkers =
+    normFull.includes('caratula') &&
+    (normFull.includes('tipo pieza') ||
+      (normFull.includes('cantidad') &&
+        (normFull.includes('tope') ||
+          normFull.includes('soldaduras con pc') ||
+          normFull.includes('ut n'))));
+  if (!hasCoverMarkers) return null;
+
+  const allItems = page1Rows.flatMap((r) => r.items);
+  const normLabel = (val: string) =>
+    normalizeHeaderKey(val).replace(/[:º°.\s]+/g, ' ').trim();
+
+  // 1. Top OBRA:
+  let obraNombre = '';
+  const hojaHeader = allItems.find((it) => {
+    const n = normLabel(it.str);
+    return it.y > 740 && (n === 'n de hoja' || n === 'nro de hoja' || n.includes('de hoja'));
+  });
+  const obraLabel = allItems.find((it) => {
+    const n = normLabel(it.str);
+    return it.y > 680 && (n === 'obra' || n.startsWith('obra '));
+  });
+  if (obraLabel) {
+    const colonIdx = obraLabel.str.indexOf(':');
+    const inlineVal = colonIdx !== -1 ? obraLabel.str.slice(colonIdx + 1).trim() : '';
+    if (inlineVal && !normalizeHeaderKey(inlineVal).includes('hoja')) {
+      obraNombre = inlineVal.toUpperCase();
+    } else {
+      const rightCells = allItems
+        .filter(
+          (c) =>
+            Math.abs(c.y - obraLabel.y) <= 8 &&
+            c.x >= obraLabel.x + Math.min(obraLabel.w * 0.75, 18) &&
+            c.x < (hojaHeader ? hojaHeader.x - 10 : 500)
+        )
+        .sort((a, b) => a.x - b.x);
+      if (rightCells.length > 0) {
+        obraNombre = rightCells.map((c) => c.str).join(' ').trim().toUpperCase();
+      }
+    }
+  }
+
+  // 2. [X] TOPE vs [X] SOLDADURAS CON PC row
+  const topeCell = allItems.find((it) => it.y > 680 && normLabel(it.str) === 'tope');
+  const soldPcCell = allItems.find(
+    (it) => it.y > 680 && normLabel(it.str).includes('soldaduras con pc')
+  );
+  const topePcRowY = topeCell?.y ?? soldPcCell?.y ?? 758;
+  let hasTopeX = false;
+  let hasPcX = false;
+
+  for (const it of allItems) {
+    if (Math.abs(it.y - topePcRowY) > 10) continue;
+    const upper = it.str.trim().toUpperCase();
+    if (upper === 'X') {
+      if (topeCell && it.x < topeCell.x + 8 && it.x >= topeCell.x - 45) {
+        hasTopeX = true;
+      } else if (
+        soldPcCell &&
+        it.x >= (topeCell ? topeCell.x + topeCell.w : 190) &&
+        it.x < soldPcCell.x + 8
+      ) {
+        hasPcX = true;
+      }
+    } else if (/^X\s+TOPE\b/i.test(upper)) {
+      hasTopeX = true;
+    } else if (/^X\s+SOLDADURAS\s+CON\s+PC/i.test(upper)) {
+      hasPcX = true;
+    }
+  }
+
+  // 3. Locate CARATULA / LOTE / TIPO PIEZA / CANTIDAD / Table Header anchors
+  const caratulaLbl = allItems.find((it) => {
+    const n = normLabel(it.str);
+    return it.y < topePcRowY - 5 && it.y > 620 && (n === 'caratula' || n.startsWith('caratula '));
+  });
+  const loteLbl = allItems.find((it) => {
+    const n = normLabel(it.str);
+    return (
+      it.y < topePcRowY - 5 &&
+      it.y > 620 &&
+      (n === 'n lote' || n === 'nro lote' || n === 'lote' || n.endsWith(' lote'))
+    );
+  });
+  const tipoLbl = allItems.find((it) => {
+    const n = normLabel(it.str);
+    return it.y < topePcRowY - 5 && it.y > 620 && n.includes('tipo pieza');
+  });
+  const cantLbl = allItems.find((it) => {
+    const n = normLabel(it.str);
+    return (
+      it.y < (caratulaLbl?.y ?? topePcRowY) - 5 &&
+      it.y > 620 &&
+      (n === 'cantidad' || (n.startsWith('cantidad ') && !n.includes('evaluar')))
+    );
+  });
+  const cantEvalLbl = allItems.find((it) => {
+    const n = normLabel(it.str);
+    return it.y < (caratulaLbl?.y ?? topePcRowY) - 5 && it.y > 620 && n.includes('cantidad a evaluar');
+  });
+  const tableHeaderPieza = allItems.find(
+    (it) => it.y < topePcRowY && it.y > 600 && normLabel(it.str) === 'pieza'
+  );
+  const tableHeaderUt = allItems.find(
+    (it) =>
+      it.y < topePcRowY &&
+      it.y > 600 &&
+      (normLabel(it.str) === 'ut n' || normLabel(it.str) === 'ut nro')
+  );
+
+  const carRowY = caratulaLbl?.y ?? loteLbl?.y ?? tipoLbl?.y ?? 743;
+  const cantRowY = cantLbl?.y ?? cantEvalLbl?.y ?? carRowY - 17;
+  const tableHeaderY = tableHeaderPieza?.y ?? tableHeaderUt?.y ?? cantRowY - 25;
+
+  const isHeaderLabelCell = (it: PdfTextCell) => {
+    const n = normLabel(it.str);
+    return (
+      n.startsWith('caratula') ||
+      n === 'n lote' ||
+      n === 'nro lote' ||
+      n === 'lote' ||
+      n.startsWith('tipo pieza') ||
+      n.startsWith('cantidad') ||
+      n.startsWith('obra') ||
+      n === 'tope' ||
+      n.includes('soldaduras con pc') ||
+      n === 'ut' ||
+      n === 'ut n' ||
+      n === 'pieza'
+    );
+  };
+
+  const readBoundedSlot = (
+    lbl: PdfTextCell | undefined,
+    maxX: number,
+    rowY: number,
+    minY: number,
+    maxY: number
+  ): string => {
+    if (!lbl) return '';
+    const colonIdx = lbl.str.indexOf(':');
+    if (colonIdx !== -1) {
+      const inline = lbl.str.slice(colonIdx + 1).trim();
+      if (inline) return inline;
+    }
+    const minX = lbl.x + Math.min(lbl.w * 0.75, 18);
+    const matching = allItems
+      .filter(
+        (c) =>
+          c !== lbl &&
+          Math.abs(c.y - rowY) <= 8 &&
+          c.y >= minY &&
+          c.y <= maxY &&
+          c.x >= minX &&
+          c.x < maxX &&
+          !isHeaderLabelCell(c)
+      )
+      .sort((a, b) => a.x - b.x);
+    return matching.map((c) => c.str).join(' ').replace(/\s+/g, ' ').trim();
+  };
+
+  const carMaxX = loteLbl ? loteLbl.x - 4 : tipoLbl ? tipoLbl.x - 4 : 300;
+  const loteMaxX = tipoLbl ? tipoLbl.x - 4 : 400;
+  const rawCar = readBoundedSlot(caratulaLbl, carMaxX, carRowY, cantRowY + 5, topePcRowY - 5);
+  const rawLote = readBoundedSlot(loteLbl, loteMaxX, carRowY, cantRowY + 5, topePcRowY - 5);
+  const rawTipo = readBoundedSlot(tipoLbl, 999, carRowY, cantRowY + 5, topePcRowY - 5);
+
+  const cantMaxX = cantEvalLbl ? cantEvalLbl.x - 4 : 300;
+  const rawCant = readBoundedSlot(cantLbl, cantMaxX, cantRowY, tableHeaderY + 5, carRowY - 5);
+  const rawCantEval = readBoundedSlot(cantEvalLbl, 999, cantRowY, tableHeaderY + 5, carRowY - 5);
+
+  const caratulaLetra = rawCar.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  if (!caratulaLetra || !/^[A-Z0-9]{1,3}$/.test(caratulaLetra) || ['UT', 'NO', 'SI'].includes(caratulaLetra)) {
+    return null;
+  }
+
+  let tipoPieza = rawTipo.replace(/^[:\s-]+/, '').trim();
+  const normTipo = normalizeHeaderKey(tipoPieza);
+  if (
+    /^\d+$/.test(tipoPieza) ||
+    normTipo.includes('corresponde mes') ||
+    /^(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/i.test(
+      normTipo
+    )
+  ) {
+    tipoPieza = '';
+  }
+
+  const cantNumMatch = rawCant.match(/\d+/);
+  const cantEvalMatch = rawCantEval.match(/\d+/);
+  const cantidad = cantNumMatch ? parseInt(cantNumMatch[0], 10) : 0;
+  const cantidadEvaluar = cantEvalMatch ? parseInt(cantEvalMatch[0], 10) : 0;
+
+  // 4. Optional listed pieces table between tableHeaderY and footer
+  const footerCells = allItems.filter((it) => {
+    if (it.y > 400) return false;
+    const n = normalizeHeaderKey(it.str);
+    return n.includes('corresponde mes') || n.includes('cantidades parciales') || n.startsWith('obra');
+  });
+  const footerTopY = footerCells.length > 0 ? Math.max(...footerCells.map((c) => c.y)) + 8 : 190;
+
+  const resHeader = allItems.find(
+    (it) => Math.abs(it.y - tableHeaderY) <= 8 && normalizeHeaderKey(it.str) === 'resultado'
+  );
+  const fechaEvalHeader = allItems.find(
+    (it) => Math.abs(it.y - tableHeaderY) <= 8 && normalizeHeaderKey(it.str).includes('fecha evaluacion')
+  );
+  const fechaRepHeader = allItems.find(
+    (it) => Math.abs(it.y - tableHeaderY) <= 8 && normalizeHeaderKey(it.str).includes('fecha reparacion')
+  );
+
+  let empalmeATope = hasTopeX;
+  let cordonesSoldaduraPC = hasPcX;
+  if (!hasTopeX && !hasPcX) {
+    if (normTipo.includes('empalme') || normTipo.includes('tope')) {
+      empalmeATope = true;
+    } else if (normTipo.includes('pc') || normTipo.includes('p.c') || normTipo.includes('cordon')) {
+      cordonesSoldaduraPC = true;
+    }
+  }
+
+  const titulo =
+    tipoPieza ||
+    (empalmeATope && !cordonesSoldaduraPC
+      ? 'Empalme a tope'
+      : cordonesSoldaduraPC && !empalmeATope
+      ? 'Cordones con soldadura P.C.'
+      : `Alcance Carátula ${caratulaLetra}`);
+
+  const piezas: PiezaItem[] = [];
+  if (tableHeaderPieza) {
+    const utX = tableHeaderUt?.x ?? 115;
+    const piezaX = tableHeaderPieza.x - 25;
+    const resX = resHeader ? resHeader.x - 15 : 260;
+    const feX = fechaEvalHeader ? fechaEvalHeader.x - 10 : 345;
+    const frX = fechaRepHeader ? fechaRepHeader.x - 10 : 460;
+
+    for (const row of page1Rows) {
+      if (row.y >= tableHeaderY - 8 || row.y <= footerTopY) continue;
+      const piezaText = row.items
+        .filter((it) => it.x >= piezaX && it.x < resX)
+        .map((it) => it.str)
+        .join(' ')
+        .trim();
+      if (!piezaText || /^[_-\s]+$/.test(piezaText)) continue;
+
+      const utText = row.items
+        .filter((it) => it.x >= utX - 20 && it.x < piezaX)
+        .map((it) => it.str)
+        .join(' ')
+        .trim();
+      const resText = row.items
+        .filter((it) => it.x >= resX && it.x < feX)
+        .map((it) => it.str)
+        .join(' ')
+        .trim()
+        .toUpperCase();
+      const feText = row.items
+        .filter((it) => it.x >= feX && it.x < frX)
+        .map((it) => it.str)
+        .join(' ')
+        .trim();
+      const frText = row.items
+        .filter((it) => it.x >= frX)
+        .map((it) => it.str)
+        .join(' ')
+        .trim();
+
+      const validRes =
+        resText === 'APROBADO' || resText === 'RECHAZADO' || resText === 'CONDICIONAL'
+          ? (resText as ReportData['resultadoEnsayo'])
+          : '';
+
+      piezas.push({
+        id: `pieza-${Date.now()}-${piezas.length}`,
+        identificacion: piezaText,
+        descripcion: tipoPieza || titulo,
+        ensayoNumero: /^\d+$/.test(utText) ? utText : '',
+        lote: rawLote || undefined,
+        fechaReparacion: frText || undefined,
+        ...(validRes || feText
+          ? {
+              reportData: {
+                ...blankReport,
+                obra: obraNombre || 'OBRA IMPORTADA',
+                caratula: caratulaLetra,
+                identificacionPieza: piezaText,
+                descripcionPieza: tipoPieza || titulo,
+                ensayoNumero: /^\d+$/.test(utText) ? utText : '',
+                cordonesSoldaduraPC,
+                empalmeATope,
+                resultadoEnsayo: validRes,
+                fechaEvaluacion: feText,
+                fechaAprobacion: validRes === 'APROBADO' ? feText : '',
+                lote: rawLote || '',
+                fechaReparacion: frText || '',
+                croquisPiezaTipo:
+                  empalmeATope && !cordonesSoldaduraPC ? 'empalme_tope_wah' : 'custom',
+                numeroDetalles: empalmeATope && !cordonesSoldaduraPC ? 3 : 4,
+              },
+            }
+          : {}),
+      });
+    }
+  }
+
+  const maxUt = piezas.reduce((max, p) => {
+    const n = parseInt(p.ensayoNumero, 10);
+    return !isNaN(n) && n > max ? n : max;
+  }, 0);
+
+  if (!obraNombre) {
+    obraNombre = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').toUpperCase();
+  }
+
+  const loteKey = buildCaratulaLoteKey(rawLote, file.name);
+  const batchKey = extractBatchSignature(file.name, rawLote);
+  if (cantidad > piezas.length && cantidad <= 500) {
+    const remaining = cantidad - piezas.length;
+    piezas.push(
+      ...createPendingBatchPiezas(remaining, tipoPieza || titulo, rawLote, batchKey)
+    );
+  }
+  const today = new Date().toLocaleDateString('es-AR', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+
+  return {
+    id: `obra-${Date.now()}`,
+    nombre: obraNombre,
+    estado: maxUt > 0 || piezas.some((p) => p.reportData?.resultadoEnsayo) ? 'EN_PROCESO' : 'PLANIFICACION',
+    fechaCreacion: today,
+    caratulas: [
+      {
+        id: `car-${Date.now()}-0`,
+        letra: caratulaLetra,
+        titulo,
+        cordonesSoldaduraPC,
+        empalmeATope,
+        croquisPiezaTipo: empalmeATope && !cordonesSoldaduraPC ? 'empalme_tope_wah' : 'custom',
+        croquisCustomImage: null,
+        numeroDetalles: empalmeATope && !cordonesSoldaduraPC ? 3 : 4,
+        ...(maxUt > 0 ? { ultimoEnsayoRegistrado: maxUt } : {}),
+        ...(cantidad > 0
+          ? { cantidadPiezas: cantidad, loteQuantities: { [loteKey]: cantidad } }
+          : {}),
+        ...(cantidadEvaluar > 0
+          ? { cantidadEvaluar, loteEvalQuantities: { [loteKey]: cantidadEvaluar } }
+          : {}),
+        piezas,
+      },
+    ],
+    hojasResumen: [],
+  };
+};
+
+export const parseObraFromFile = async (file: File): Promise<ObraItem | null> => {
+  const name = file.name.toLowerCase();
+
+  if (name.endsWith('.pdf')) {
+    return parseCaratulaCoverFromPdf(file);
+  }
+
+  if (name.endsWith('.csv') || name.endsWith('.txt') || name.endsWith('.tsv')) {
+    const rawText = (await file.text()).replace(/^\uFEFF/, '');
+    const lines = rawText.split(/\r?\n/);
+    const sample = lines.slice(0, 5).join('\n');
+    const delimiter = sample.includes(';') ? ';' : sample.includes('\t') ? '\t' : ',';
+    const rows = lines.map((line) => line.split(delimiter).map((c) => c.trim()));
+    return parseControlSheetRows(rows, file.name) || parseExcelCaratulaCoverSheet(rows, file.name);
+  }
+
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  let combined: ObraItem | null = null;
+
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    if (!sheet) continue;
+    const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 });
+    const rows = rawRows.map((r) =>
+      Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : []
+    );
+    const parsedSheet =
+      parseControlSheetRows(rows, file.name) ||
+      parseExcelCaratulaCoverSheet(rows, file.name, sheetName);
+    if (parsedSheet) {
+      combined = combined ? mergeParsedObraStructure(combined, parsedSheet) : parsedSheet;
+    }
+  }
+
+  return combined;
 };
 
 export const exportObraControlCsv = (obra: ObraItem) => {
@@ -3542,10 +4281,12 @@ export interface ParsedPdfPlanillaResult {
   obra: string;
   caratula: string;
   identificacionPieza: string;
+  identificacionExplicit: boolean;
   descripcionPieza: string;
   ensayoNumero: string;
   soldadorCuno: string;
   lote: string;
+  batchKey: string;
   cordonesSoldaduraPC: boolean;
   empalmeATope: boolean;
   espesoresEvaluados: string;
@@ -3562,11 +4303,24 @@ export const parseCinterPdfPlanilla = async (
 
   const page1 = await pdf.getPage(1);
   const page1Rows = await extractPdfTextRows(page1);
+  if (page1Rows.length === 0) return null;
+
   const page2 = pdf.numPages >= 2 ? await pdf.getPage(2) : null;
   const page2Rows = page2 ? await extractPdfTextRows(page2) : [];
 
   const page1FullText = page1Rows.map((r) => r.text).join('\n');
   const page2FullText = page2Rows.map((r) => r.text).join('\n');
+  const normPage1Full = normalizeHeaderKey(page1FullText);
+
+  const isCinterPlanilla =
+    normPage1Full.includes('planilla registro perteneciente') ||
+    normPage1Full.includes('ensayo no destructivo') ||
+    normPage1Full.includes('rfa 09 52') ||
+    (normPage1Full.includes('identificacion pieza') &&
+      (normPage1Full.includes('lugar de ensayo') || normPage1Full.includes('tabla registro')));
+  if (!isCinterPlanilla) return null;
+
+  const allP1Items = page1Rows.flatMap((r) => r.items);
 
   let obra = '';
   let caratula = '';
@@ -3584,7 +4338,7 @@ export const parseCinterPdfPlanilla = async (
   let ensayoNumero = '';
   let identificacionPieza = '';
   let descripcionPieza = '';
-  let cordonesSoldaduraPC = true;
+  let cordonesSoldaduraPC = false;
   let empalmeATope = false;
   let espesoresEvaluados = '';
   let resultadoEnsayo: ReportData['resultadoEnsayo'] = '';
@@ -3599,14 +4353,56 @@ export const parseCinterPdfPlanilla = async (
   const dateFmtMatch = page1FullText.match(/planilla\s+(\d{2}\/\d{2}\/\d{4})/i);
   if (dateFmtMatch) fechaFormatoPlanilla = dateFmtMatch[1].trim();
 
-  // Obra & Carátula row
+  // Obra & Carátula row (+ tight spatial fallback when bold value sits slightly off-baseline)
   for (const row of page1Rows) {
     const norm = normalizeHeaderKey(row.text);
-    if (norm.includes('caratula') || /\bobra:/.test(norm)) {
-      const carM = row.text.match(/car[aá]tula:\s*([A-Z0-9]{1,4})/i);
-      if (carM) caratula = carM[1].toUpperCase();
+    if (norm.includes('planilla registro') || (norm.includes('caratula') && norm.includes('obra'))) {
+      const carM = row.text.match(/car[aá]tula:\s*([A-Z0-9]{1,3})(?=\s|$|\bOBRA)/i);
+      if (carM && carM[1].toUpperCase() !== 'OBRA') {
+        caratula = carM[1].toUpperCase();
+      } else {
+        const carLbl = row.items.find((it) => normalizeHeaderKey(it.str).includes('caratula'));
+        const obraLbl = row.items.find((it) => /\bobra\b/.test(normalizeHeaderKey(it.str)));
+        if (carLbl) {
+          const val = allP1Items
+            .filter(
+              (it) =>
+                it !== carLbl &&
+                Math.abs(it.y - carLbl.y) <= 10 &&
+                it.x > carLbl.x + carLbl.w - 4 &&
+                it.x < (obraLbl ? obraLbl.x - 4 : 380)
+            )
+            .sort((a, b) => a.x - b.x)
+            .map((it) => it.str)
+            .join(' ')
+            .trim();
+          const cleaned = val.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+          if (cleaned && /^[A-Z0-9]{1,3}$/.test(cleaned)) {
+            caratula = cleaned;
+          }
+        }
+      }
+
       const obraM = row.text.match(/\bobra:\s*([A-Z0-9._\-\s]+)$/i);
-      if (obraM) obra = obraM[1].trim().toUpperCase();
+      if (obraM) {
+        obra = obraM[1].trim().toUpperCase();
+      } else {
+        const obraLbl = row.items.find((it) => /\bobra\b/.test(normalizeHeaderKey(it.str)));
+        if (obraLbl) {
+          const val = allP1Items
+            .filter(
+              (it) =>
+                it !== obraLbl &&
+                Math.abs(it.y - obraLbl.y) <= 10 &&
+                it.x > obraLbl.x + Math.min(obraLbl.w * 0.7, 25)
+            )
+            .sort((a, b) => a.x - b.x)
+            .map((it) => it.str)
+            .join(' ')
+            .trim();
+          if (val) obra = val.toUpperCase();
+        }
+      }
     }
 
     if (norm.startsWith('instrumento') && norm.includes('usm')) {
@@ -3646,27 +4442,91 @@ export const parseCinterPdfPlanilla = async (
       if (m) operadorMSRSA = m[1].trim();
     }
 
-    if (norm.includes('identificacion pieza') || norm.includes('ensayo n')) {
-      const idItem = row.items.find((it) =>
-        normalizeHeaderKey(it.str).includes('identificacion')
-      );
-      const ensayoItem = row.items.find((it) => normalizeHeaderKey(it.str).includes('ensayo'));
-      if (ensayoItem && idItem) {
-        const between = row.items
-          .filter((it) => it.x > ensayoItem.x && it.x < idItem.x)
+    if (norm.includes('identificacion') || norm.includes('ensayo n')) {
+      const ensLbl = row.items.find((it) => normalizeHeaderKey(it.str).startsWith('ensayo'));
+      const idLbl = row.items.find((it) => normalizeHeaderKey(it.str).includes('identificacion'));
+      const descLbl = row.items.find((it) => normalizeHeaderKey(it.str).includes('descripcion'));
+
+      if (ensLbl) {
+        const ensInline = ensLbl.str.match(/Ensayo\s*N[º°]?\s*:?\s*(\d+)/i);
+        if (ensInline) {
+          ensayoNumero = ensInline[1];
+        } else {
+          const between = allP1Items
+            .filter(
+              (it) =>
+                it !== ensLbl &&
+                Math.abs(it.y - ensLbl.y) <= 10 &&
+                it.x > ensLbl.x + Math.min(ensLbl.w * 0.75, 42) &&
+                it.x < (idLbl ? idLbl.x - 2 : 148)
+            )
+            .sort((a, b) => a.x - b.x)
+            .map((it) => it.str)
+            .join(' ')
+            .trim();
+          if (/^\d+$/.test(between)) {
+            ensayoNumero = between;
+          }
+        }
+      }
+
+      if (idLbl) {
+        let candidateId = '';
+        const colonIdx = idLbl.str.indexOf(':');
+        if (colonIdx !== -1) {
+          candidateId = idLbl.str
+            .slice(colonIdx + 1)
+            .replace(/\s+Descripci[oó]n.*$/i, '')
+            .trim();
+        }
+        if (!candidateId) {
+          candidateId = allP1Items
+            .filter(
+              (it) =>
+                it !== idLbl &&
+                it !== descLbl &&
+                Math.abs(it.y - idLbl.y) <= 10 &&
+                it.x >= idLbl.x + Math.min(idLbl.w * 0.8, 95) &&
+                it.x < (descLbl ? descLbl.x - 4 : 340)
+            )
+            .sort((a, b) => a.x - b.x)
+            .map((it) => it.str)
+            .join(' ')
+            .trim();
+        }
+        const normCand = normalizeHeaderKey(candidateId);
+        if (
+          candidateId &&
+          !normCand.startsWith('descripcion') &&
+          !normCand.startsWith('identificacion') &&
+          !normCand.startsWith('ensayo')
+        ) {
+          identificacionPieza = candidateId;
+        }
+      }
+
+      if (descLbl) {
+        let candidateDesc = '';
+        const colonIdx = descLbl.str.indexOf(':');
+        if (colonIdx !== -1) {
+          candidateDesc = descLbl.str.slice(colonIdx + 1).trim();
+        }
+        const rightDesc = allP1Items
+          .filter(
+            (it) =>
+              it !== descLbl &&
+              Math.abs(it.y - descLbl.y) <= 10 &&
+              it.x > descLbl.x + Math.min(descLbl.w * 0.65, 80)
+          )
+          .sort((a, b) => a.x - b.x)
           .map((it) => it.str)
           .join(' ')
           .trim();
-        if (/^\d+$/.test(between)) {
-          ensayoNumero = between;
-        }
+        descripcionPieza = [candidateDesc, rightDesc].filter(Boolean).join(' ').trim();
+      } else {
+        const descMatch = row.text.match(/Descripci[oó]n\s*(?:pieza)?:\s*(.+)$/i);
+        if (descMatch) descripcionPieza = descMatch[1].trim();
       }
-      const idMatch = row.text.match(
-        /Identificaci[oó]n\s*(?:pieza)?:\s*(.+?)(?=\s+Descripci[oó]n|$)/i
-      );
-      if (idMatch) identificacionPieza = idMatch[1].trim();
-      const descMatch = row.text.match(/Descripci[oó]n\s*(?:pieza)?:\s*(.+)$/i);
-      if (descMatch) descripcionPieza = descMatch[1].trim();
     }
 
     if (norm.includes('fecha evaluacion')) {
@@ -3682,39 +4542,56 @@ export const parseCinterPdfPlanilla = async (
   }
 
   // LUGAR DE ENSAYO & Espesores evaluados (mm)
-  const lugarHeaderRow = page1Rows.find((r) => {
+  const lugarLabelRows = page1Rows.filter((r) => {
+    if (r.y < 450 || r.y > 525) return false;
     const n = normalizeHeaderKey(r.text);
-    return n.includes('cordones') || n.includes('empalme') || n.includes('espesores evaluados');
+    return (
+      n.includes('lugar de ensayo') ||
+      n.includes('cordones') ||
+      n.includes('empalme') ||
+      n.includes('espesores evaluados') ||
+      n === 'superior' ||
+      n === 'inferior' ||
+      n.includes('superior inferior') ||
+      n === '(mm)'
+    );
   });
   const tablaRegistroRow = page1Rows.find((r) =>
     normalizeHeaderKey(r.text).includes('tabla registro')
   );
 
-  if (lugarHeaderRow) {
-    const normLugar = normalizeHeaderKey(lugarHeaderRow.text);
-    const hasCordonesCol = normLugar.includes('cordones') || normLugar.includes('pc');
-    const hasEmpalmeCol = normLugar.includes('empalme') || normLugar.includes('tope');
-    const espItem = lugarHeaderRow.items.find((it) =>
-      normalizeHeaderKey(it.str).includes('espesores')
+  if (lugarLabelRows.length > 0) {
+    const headerTopY = Math.max(...lugarLabelRows.map((r) => r.y));
+    const headerBottomY = Math.min(...lugarLabelRows.map((r) => r.y));
+    const headerItems = allP1Items.filter(
+      (it) => it.y <= headerTopY + 4 && it.y >= headerBottomY - 4
     );
-    const espMinX = espItem ? espItem.x - 30 : 410;
 
-    const valueRows = page1Rows.filter(
-      (r) =>
-        r.y < lugarHeaderRow.y - 4 &&
-        r.y > (tablaRegistroRow ? tablaRegistroRow.y + 4 : lugarHeaderRow.y - 45)
+    const cordonesHeaderItems = headerItems.filter((it) => {
+      const n = normalizeHeaderKey(it.str);
+      return n.includes('cordones') || n.includes('con pc');
+    });
+    const empalmeHeaderItems = headerItems.filter((it) => {
+      const n = normalizeHeaderKey(it.str);
+      return n.includes('empalme') || n.includes('tope');
+    });
+    const espItem = headerItems.find((it) => normalizeHeaderKey(it.str).includes('espesores'));
+    const espMinX = espItem ? espItem.x - 25 : 410;
+
+    const minValY = tablaRegistroRow ? tablaRegistroRow.y + 4 : headerBottomY - 40;
+    const valueItems = allP1Items.filter(
+      (it) => it.y < headerBottomY - 3 && it.y > minValY
     );
 
     const espParts: string[] = [];
-    let hasX = false;
-    for (const vr of valueRows) {
-      for (const it of vr.items) {
-        if (normalizeHeaderKey(it.str) === '(mm)') continue;
-        if (it.x >= espMinX) {
-          espParts.push(it.str);
-        } else if (it.str.trim().toUpperCase() === 'X') {
-          hasX = true;
-        }
+    const xMarks: PdfTextCell[] = [];
+    for (const it of valueItems.sort((a, b) => a.x - b.x)) {
+      const normIt = normalizeHeaderKey(it.str);
+      if (normIt === '(mm)' || normIt === 'superior' || normIt === 'inferior') continue;
+      if (it.x >= espMinX) {
+        espParts.push(it.str);
+      } else if (it.str.trim().toUpperCase() === 'X') {
+        xMarks.push(it);
       }
     }
 
@@ -3722,26 +4599,49 @@ export const parseCinterPdfPlanilla = async (
       espesoresEvaluados = espParts.join(' ').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
     }
 
-    if (hasCordonesCol && !hasEmpalmeCol) {
-      cordonesSoldaduraPC = hasX || true;
-      empalmeATope = false;
+    const hasCordonesCol = cordonesHeaderItems.length > 0;
+    const hasEmpalmeCol = empalmeHeaderItems.length > 0;
+
+    if (xMarks.length > 0 && (hasCordonesCol || hasEmpalmeCol)) {
+      if (hasCordonesCol && !hasEmpalmeCol) {
+        cordonesSoldaduraPC = true;
+      } else if (hasEmpalmeCol && !hasCordonesCol) {
+        empalmeATope = true;
+      } else {
+        // Dual-column template: classify each X by nearest column center
+        const cordCenters = cordonesHeaderItems.map((h) => h.x + h.w / 2);
+        const empCenters = empalmeHeaderItems.map((h) => h.x + h.w / 2);
+        for (const xm of xMarks) {
+          const xCenter = xm.x + xm.w / 2;
+          const distCord = cordCenters.length
+            ? Math.min(...cordCenters.map((c) => Math.abs(c - xCenter)))
+            : Infinity;
+          const distEmp = empCenters.length
+            ? Math.min(...empCenters.map((c) => Math.abs(c - xCenter)))
+            : Infinity;
+          if (distCord <= distEmp) {
+            cordonesSoldaduraPC = true;
+          } else {
+            empalmeATope = true;
+          }
+        }
+      }
+    } else if (hasCordonesCol && !hasEmpalmeCol) {
+      cordonesSoldaduraPC = true;
     } else if (hasEmpalmeCol && !hasCordonesCol) {
-      cordonesSoldaduraPC = false;
-      empalmeATope = hasX || true;
+      empalmeATope = true;
     }
   }
 
   // Parse Page 1 "Lugar ensayo" left-column zone letters (e.g. A, C NA, B)
   const page1LugarLetters: string[] = [];
   const page1NaZones = new Set<string>();
-  const lugarColHeader = page1Rows
-    .flatMap((r) => r.items)
-    .find((it) => {
-      const k = normalizeHeaderKey(it.str);
-      return (k === 'lugar' || k === 'lugar ensayo') && it.y < 445 && it.y > 380;
-    });
-  const footerEnsayoRow = page1Rows.find((r) =>
-    normalizeHeaderKey(r.text).startsWith('ensayo') && r.y < 140
+  const lugarColHeader = allP1Items.find((it) => {
+    const k = normalizeHeaderKey(it.str);
+    return (k === 'lugar' || k === 'lugar ensayo') && it.y < 445 && it.y > 380;
+  });
+  const footerEnsayoRow = page1Rows.find(
+    (r) => normalizeHeaderKey(r.text).startsWith('ensayo') && r.y < 140
   );
   if (lugarColHeader) {
     const colX = lugarColHeader.x;
@@ -3750,10 +4650,7 @@ export const parseCinterPdfPlanilla = async (
     for (const row of page1Rows) {
       if (row.y <= minY || row.y >= maxY) continue;
       const zoneItem = row.items.find(
-        (it) =>
-          it.x >= colX - 18 &&
-          it.x <= colX + 24 &&
-          /^[A-L]$/i.test(it.str.trim())
+        (it) => it.x >= colX - 18 && it.x <= colX + 24 && /^[A-L]$/i.test(it.str.trim())
       );
       if (!zoneItem) continue;
       const letter = zoneItem.str.trim().toUpperCase();
@@ -3782,8 +4679,11 @@ export const parseCinterPdfPlanilla = async (
       const row = page2Rows[rowIdx];
       const norm = normalizeHeaderKey(row.text);
       if (!identificacionPieza && norm.startsWith('identificacion:')) {
-        const idM = row.text.match(/Identificaci[oó]n:\s*(.+?)(?=\s*\(UT|$)/i);
-        if (idM) identificacionPieza = idM[1].trim();
+        const idM = row.text.match(/Identificaci[oó]n:\s*([^()]*?)(?=\s*\(UT|$)/i);
+        const cand = idM ? idM[1].trim() : '';
+        if (cand && !/^descripci[oó]n/i.test(cand)) {
+          identificacionPieza = cand;
+        }
       }
       if (!ensayoNumero && norm.includes('ut n')) {
         const utM = row.text.match(/\(UT\s*N[º°]?\s*(\d+)\s*\)/i);
@@ -3842,17 +4742,7 @@ export const parseCinterPdfPlanilla = async (
     }
   }
 
-  // Fallback identification from filename (e.g. PC_C41000.pdf -> C41000)
-  if (!identificacionPieza) {
-    const cleanName = file.name.replace(/\.pdf$/i, '').replace(/^(PC|TOPE)[_-]+/i, '');
-    identificacionPieza = cleanName || file.name.replace(/\.pdf$/i, '');
-  }
-  if (!descripcionPieza) {
-    descripcionPieza = 'Columna Laminada';
-  }
-  if (!caratula) {
-    caratula = 'A';
-  }
+  const identificacionExplicit = Boolean(identificacionPieza.trim());
 
   // Parse detail thicknesses A..L from Page 2
   const detailThickness: Record<string, string> = {};
@@ -3867,8 +4757,7 @@ export const parseCinterPdfPlanilla = async (
   }
 
   const hasMultiZoneOrEF =
-    /\bZONA\s*[12]\b/i.test(page2FullText) ||
-    /\b[EF]\s*\(\s*e\s*=/i.test(page2FullText);
+    /\bZONA\s*[12]\b/i.test(page2FullText) || /\b[EF]\s*\(\s*e\s*=/i.test(page2FullText);
 
   const detectedLetters = EXTENDED_DETAIL_LETTERS.filter((l) => Boolean(detailThickness[l]));
   const orderedPage1Letters = EXTENDED_DETAIL_LETTERS.filter((l) =>
@@ -3921,6 +4810,11 @@ export const parseCinterPdfPlanilla = async (
   const zoneStatus = (letter: 'A' | 'B' | 'C' | 'D'): DetailStatus =>
     detallesActivos.includes(letter) && page1NaZones.has(letter) ? 'NA' : 'VACIO';
 
+  const loteFromFilename =
+    file.name
+      .replace(/_[0-9a-f]{8}(\.[^.]+)?$/i, '')
+      .match(/(?:^|[\s_-])lote[\s_-]*(\d+)/i)?.[1] || '';
+
   const reportData: ReportData = {
     ...baseBlankReport,
     codigoDoc,
@@ -3942,7 +4836,11 @@ export const parseCinterPdfPlanilla = async (
     cordonesSoldaduraPC,
     empalmeATope,
     lugarEnsayoTexto:
-      empalmeATope && !cordonesSoldaduraPC ? 'Empalme a tope' : 'Cordones de soldadura con PC',
+      empalmeATope && !cordonesSoldaduraPC
+        ? 'Empalme a tope'
+        : cordonesSoldaduraPC && !empalmeATope
+        ? 'Cordones de soldadura con PC'
+        : baseBlankReport.lugarEnsayoTexto,
     espesoresEvaluados,
     resultadoEnsayo,
     fechaEvaluacion,
@@ -3971,17 +4869,22 @@ export const parseCinterPdfPlanilla = async (
     espesorAla,
     espesorPlaca,
     sumatoriaLongitudSoldadura,
+    ...(loteFromFilename ? { lote: loteFromFilename } : {}),
   };
+
+  const batchKey = extractBatchSignature(file.name, loteFromFilename);
 
   return {
     fileName: file.name,
     obra,
     caratula,
     identificacionPieza,
+    identificacionExplicit,
     descripcionPieza,
     ensayoNumero,
     soldadorCuno,
-    lote: '',
+    lote: loteFromFilename,
+    batchKey,
     cordonesSoldaduraPC,
     empalmeATope,
     espesoresEvaluados,
@@ -4125,12 +5028,44 @@ export interface BatchPdfImportOutcome {
   updatedObras: ObraItem[];
   addedCount: number;
   updatedCount: number;
+  configuredCaratulasCount: number;
   skippedLockedCount: number;
   createdObras: string[];
   createdCaratulas: string[];
   targetObraId: string | null;
   targetCaratulaId: string | null;
 }
+
+const buildTemplateDefaultsFromReport = (rd: ReportData): Partial<ReportData> => ({
+  codigoDoc: rd.codigoDoc,
+  fechaFormatoPlanilla: rd.fechaFormatoPlanilla,
+  emisor: rd.emisor,
+  operadorMSRSA: rd.operadorMSRSA,
+  ...(rd.lote ? { lote: rd.lote } : {}),
+  ...(rd.descripcionPieza ? { descripcionPieza: rd.descripcionPieza } : {}),
+  ...(rd.lugarEnsayoTexto ? { lugarEnsayoTexto: rd.lugarEnsayoTexto } : {}),
+  ...(rd.rangoAplicado ? { rangoAplicado: rd.rangoAplicado } : {}),
+  ...(rd.espesoresEvaluados ? { espesoresEvaluados: rd.espesoresEvaluados } : {}),
+  ...(rd.espesorAla ? { espesorAla: rd.espesorAla } : {}),
+  ...(rd.espesorPlaca ? { espesorPlaca: rd.espesorPlaca } : {}),
+  ...(rd.sumatoriaLongitudSoldadura
+    ? { sumatoriaLongitudSoldadura: rd.sumatoriaLongitudSoldadura }
+    : {}),
+  ...(rd.croquisCustomImage
+    ? { croquisCustomImage: rd.croquisCustomImage, croquisPiezaTipo: 'custom' as const }
+    : {}),
+  numeroDetalles: rd.numeroDetalles,
+  ...(rd.detallesActivos ? { detallesActivos: rd.detallesActivos } : {}),
+  ...(rd.detallesExtra ? { detallesExtra: rd.detallesExtra } : {}),
+  ...(rd.detalleAEspesor ? { detalleAEspesor: rd.detalleAEspesor } : {}),
+  ...(rd.detalleBEspesor ? { detalleBEspesor: rd.detalleBEspesor } : {}),
+  ...(rd.detalleCEspesor ? { detalleCEspesor: rd.detalleCEspesor } : {}),
+  ...(rd.detalleDEspesor ? { detalleDEspesor: rd.detalleDEspesor } : {}),
+  detalleAStatus: rd.detalleAStatus,
+  detalleBStatus: rd.detalleBStatus,
+  detalleCStatus: rd.detalleCStatus,
+  detalleDStatus: rd.detalleDStatus,
+});
 
 export const applyImportedPdfsToObras = (
   currentObras: ObraItem[],
@@ -4143,6 +5078,7 @@ export const applyImportedPdfsToObras = (
   let nextObras = [...currentObras];
   let addedCount = 0;
   let updatedCount = 0;
+  let configuredCaratulasCount = 0;
   let skippedLockedCount = 0;
   const createdObras: string[] = [];
   const createdCaratulas: string[] = [];
@@ -4171,7 +5107,7 @@ export const applyImportedPdfsToObras = (
       const newObra: ObraItem = {
         id: `obra-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         nombre: obraName,
-        estado: 'EN_PROCESO',
+        estado: item.identificacionExplicit ? 'EN_PROCESO' : 'PLANIFICACION',
         fechaCreacion: today,
         caratulas: [],
         hojasResumen: [],
@@ -4189,29 +5125,49 @@ export const applyImportedPdfsToObras = (
     if (options?.fixedCaratulaId && options?.fixedObraId === targetObra.id) {
       carIdx = targetObra.caratulas.findIndex((c) => c.id === options.fixedCaratulaId);
     }
+    const pdfHasExplicitMethod = item.cordonesSoldaduraPC || item.empalmeATope;
+    const defaultTitulo =
+      item.descripcionPieza ||
+      (item.cordonesSoldaduraPC && !item.empalmeATope
+        ? 'Cordones con soldadura P.C.'
+        : item.empalmeATope && !item.cordonesSoldaduraPC
+        ? 'Empalme a tope'
+        : `Alcance Carátula ${(item.caratula || 'A').trim().toUpperCase()}`);
+
     if (carIdx === -1) {
       const carLetter = (item.caratula || 'A').trim().toUpperCase();
       carIdx = targetObra.caratulas.findIndex(
         (c) => c.letra.trim().toUpperCase() === carLetter
       );
       if (carIdx === -1) {
+        const initTpl = !item.identificacionExplicit
+          ? buildTemplateDefaultsFromReport(item.reportData)
+          : undefined;
         const newCar: CaratulaConfig = {
           id: `car-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           letra: carLetter,
-          titulo: item.cordonesSoldaduraPC
-            ? 'Cordones con soldadura P.C.'
-            : item.empalmeATope
-            ? 'Empalme a tope'
-            : `Alcance Carátula ${carLetter}`,
+          titulo: defaultTitulo,
           cordonesSoldaduraPC: item.cordonesSoldaduraPC,
           empalmeATope: item.empalmeATope,
-          croquisPiezaTipo: inferCroquisPresetFromDesc(item.descripcionPieza, item.empalmeATope),
-          croquisCustomImage: null,
+          croquisPiezaTipo: item.reportData.croquisCustomImage
+            ? 'custom'
+            : inferCroquisPresetFromDesc(item.descripcionPieza, item.empalmeATope),
+          croquisCustomImage: item.reportData.croquisCustomImage || null,
           numeroDetalles: item.reportData.numeroDetalles,
+          ...(initTpl
+            ? {
+                templateDefaults: initTpl,
+                ...(item.batchKey ? { templateVariants: { [item.batchKey]: initTpl } } : {}),
+              }
+            : {}),
           piezas: [],
         };
-        targetObra.caratulas = [...targetObra.caratulas, newCar];
-        carIdx = targetObra.caratulas.length - 1;
+        targetObra.caratulas = [...targetObra.caratulas, newCar].sort((a, b) =>
+          a.letra.trim().toUpperCase().localeCompare(b.letra.trim().toUpperCase(), 'es', {
+            numeric: true,
+          })
+        );
+        carIdx = targetObra.caratulas.findIndex((c) => c.id === newCar.id);
         createdCaratulas.push(`${targetObra.nombre}-${carLetter}`);
       }
     }
@@ -4219,32 +5175,147 @@ export const applyImportedPdfsToObras = (
     const targetCar = targetObra.caratulas[carIdx];
     touchedCaratulaIds.add(targetCar.id);
 
+    // Update target Carátula metadata when template/planilla adds missing description, method flags, or base croquis
+    const nextTitulo =
+      isGenericCaratulaTitle(targetCar.titulo) && item.descripcionPieza
+        ? item.descripcionPieza
+        : targetCar.titulo;
+    const nextPC = pdfHasExplicitMethod ? item.cordonesSoldaduraPC : targetCar.cordonesSoldaduraPC;
+    const nextEmp = pdfHasExplicitMethod ? item.empalmeATope : targetCar.empalmeATope;
+    const nextCroquisImg = targetCar.croquisCustomImage || item.reportData.croquisCustomImage || null;
+    const nextCroquisTipo = nextCroquisImg
+      ? 'custom'
+      : targetCar.croquisPiezaTipo !== 'custom'
+      ? targetCar.croquisPiezaTipo
+      : inferCroquisPresetFromDesc(nextTitulo, nextEmp);
+
+    const variantPatch = !item.identificacionExplicit
+      ? buildTemplateDefaultsFromReport(item.reportData)
+      : null;
+    const nextVariants: Record<string, Partial<ReportData>> = {
+      ...(targetCar.templateVariants || {}),
+      ...(variantPatch && item.batchKey ? { [item.batchKey]: variantPatch } : {}),
+    };
+
+    const patchedPiezas =
+      variantPatch && targetCar.piezas.length > 0
+        ? targetCar.piezas.map((p) => {
+            if (isPiezaLocked(p) || isPiezaEvaluada(p)) return p;
+            const matchesBatch = item.batchKey && p.batchKey === item.batchKey;
+            const singleBatchFallback =
+              !p.batchKey && Object.keys(nextVariants).length <= 1;
+            if (!matchesBatch && !singleBatchFallback) return p;
+            const keepBlankIdent =
+              isPendingPlaceholderIdent(p.identificacion) &&
+              !(p.reportData?.identificacionPieza || '').trim();
+            return {
+              ...p,
+              lote: p.lote || item.lote || item.reportData.lote || undefined,
+              reportData: {
+                ...item.reportData,
+                ...(p.reportData || {}),
+                obra: targetObra.nombre,
+                caratula: targetCar.letra,
+                identificacionPieza: keepBlankIdent
+                  ? ''
+                  : p.reportData?.identificacionPieza || p.identificacion,
+                descripcionPieza: p.descripcion || item.descripcionPieza || nextTitulo,
+                ensayoNumero: p.ensayoNumero || '',
+                lote: p.lote || item.lote || item.reportData.lote || '',
+                cordonesSoldaduraPC: nextPC,
+                empalmeATope: nextEmp,
+                espesoresEvaluados: item.reportData.espesoresEvaluados,
+                espesorAla: item.reportData.espesorAla,
+                espesorPlaca: item.reportData.espesorPlaca,
+                sumatoriaLongitudSoldadura: item.reportData.sumatoriaLongitudSoldadura,
+                rangoAplicado:
+                  item.reportData.rangoAplicado || p.reportData?.rangoAplicado || '',
+                croquisPiezaTipo: item.reportData.croquisCustomImage
+                  ? 'custom'
+                  : nextCroquisTipo,
+                croquisCustomImage:
+                  item.reportData.croquisCustomImage || nextCroquisImg || null,
+                numeroDetalles: item.reportData.numeroDetalles,
+                detallesActivos: item.reportData.detallesActivos,
+                ...(item.reportData.detallesExtra
+                  ? { detallesExtra: item.reportData.detallesExtra }
+                  : {}),
+                detalleAEspesor: item.reportData.detalleAEspesor,
+                detalleBEspesor: item.reportData.detalleBEspesor,
+                detalleCEspesor: item.reportData.detalleCEspesor,
+                detalleDEspesor: item.reportData.detalleDEspesor,
+                detalleAStatus: item.reportData.detalleAStatus,
+                detalleBStatus: item.reportData.detalleBStatus,
+                detalleCStatus: item.reportData.detalleCStatus,
+                detalleDStatus: item.reportData.detalleDStatus,
+              },
+            };
+          })
+        : targetCar.piezas;
+
+    const enrichedCar: CaratulaConfig = {
+      ...targetCar,
+      titulo: nextTitulo,
+      cordonesSoldaduraPC: nextPC,
+      empalmeATope: nextEmp,
+      croquisCustomImage: nextCroquisImg,
+      croquisPiezaTipo: nextCroquisTipo,
+      numeroDetalles: targetCar.croquisCustomImage
+        ? targetCar.numeroDetalles
+        : item.reportData.numeroDetalles || targetCar.numeroDetalles,
+      ...(variantPatch
+        ? {
+            templateDefaults: {
+              ...(targetCar.templateDefaults || {}),
+              ...variantPatch,
+            },
+            ...(Object.keys(nextVariants).length > 0
+              ? { templateVariants: nextVariants }
+              : {}),
+          }
+        : {}),
+      piezas: patchedPiezas,
+    };
+
+    // If this PDF is a base/template planilla with blank Identificación pieza, do NOT invent a piece row
+    if (!item.identificacionExplicit && !item.identificacionPieza.trim()) {
+      targetObra.caratulas[carIdx] = enrichedCar;
+      configuredCaratulasCount++;
+      nextObras[obraIdx] = {
+        ...targetObra,
+        caratulas: [...targetObra.caratulas],
+      };
+      continue;
+    }
+
     // 3. Match existing Pieza by identificación or append new one
-    const existingPiezaIdx = targetCar.piezas.findIndex(
+    const existingPiezaIdx = enrichedCar.piezas.findIndex(
       (p) =>
         p.identificacion.trim().toUpperCase() ===
         item.identificacionPieza.trim().toUpperCase()
     );
 
     if (existingPiezaIdx !== -1) {
-      const existing = targetCar.piezas[existingPiezaIdx];
+      const existing = enrichedCar.piezas[existingPiezaIdx];
       if (isPiezaLocked(existing)) {
+        targetObra.caratulas[carIdx] = enrichedCar;
         skippedLockedCount++;
+        nextObras[obraIdx] = {
+          ...targetObra,
+          caratulas: [...targetObra.caratulas],
+        };
         continue;
       }
-      const assignedUt =
-        item.ensayoNumero ||
-        existing.ensayoNumero ||
-        '';
+      const assignedUt = item.ensayoNumero || existing.ensayoNumero || '';
 
       const mergedReport: ReportData = {
         ...item.reportData,
         ...(existing.reportData || {}),
         obra: targetObra.nombre,
-        caratula: targetCar.letra,
+        caratula: enrichedCar.letra,
         identificacionPieza: item.identificacionPieza,
         descripcionPieza:
-          existing.reportData?.descripcionPieza || item.descripcionPieza,
+          existing.reportData?.descripcionPieza || item.descripcionPieza || enrichedCar.titulo,
         ensayoNumero: assignedUt,
         espesoresEvaluados:
           item.reportData.espesoresEvaluados || existing.reportData?.espesoresEvaluados || '',
@@ -4303,7 +5374,7 @@ export const applyImportedPdfsToObras = (
       };
 
       const nextPiezas = sortPiezasForCaratula(
-        targetCar.piezas.map((p, idx) =>
+        enrichedCar.piezas.map((p, idx) =>
           idx === existingPiezaIdx
             ? {
                 ...p,
@@ -4316,7 +5387,7 @@ export const applyImportedPdfsToObras = (
       );
 
       targetObra.caratulas[carIdx] = {
-        ...targetCar,
+        ...enrichedCar,
         piezas: nextPiezas,
       };
       updatedCount++;
@@ -4327,33 +5398,34 @@ export const applyImportedPdfsToObras = (
       const assignedUt = item.ensayoNumero
         ? item.ensayoNumero
         : pdfHasControl
-        ? String(getNextUtForCaratula(targetCar, targetObra))
+        ? String(getNextUtForCaratula(enrichedCar, targetObra))
         : '';
 
       const newPieza: PiezaItem = {
         id: `pieza-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         identificacion: item.identificacionPieza,
-        descripcion: item.descripcionPieza,
+        descripcion: item.descripcionPieza || enrichedCar.titulo,
         ensayoNumero: assignedUt,
         soldadorCuno: item.soldadorCuno || undefined,
         reportData: {
           ...item.reportData,
           obra: targetObra.nombre,
-          caratula: targetCar.letra,
+          caratula: enrichedCar.letra,
+          descripcionPieza: item.descripcionPieza || enrichedCar.titulo,
           ensayoNumero: assignedUt,
         },
       };
 
       const utNum = parseInt(assignedUt, 10);
       const nextUltimo =
-        pdfHasControl && !isNaN(utNum) && utNum > (targetCar.ultimoEnsayoRegistrado || 0)
+        pdfHasControl && !isNaN(utNum) && utNum > (enrichedCar.ultimoEnsayoRegistrado || 0)
           ? utNum
-          : targetCar.ultimoEnsayoRegistrado;
+          : enrichedCar.ultimoEnsayoRegistrado;
 
       targetObra.caratulas[carIdx] = {
-        ...targetCar,
+        ...enrichedCar,
         ultimoEnsayoRegistrado: nextUltimo,
-        piezas: sortPiezasForCaratula([...targetCar.piezas, newPieza]),
+        piezas: sortPiezasForCaratula([...enrichedCar.piezas, newPieza]),
       };
       addedCount++;
     }
@@ -4368,6 +5440,7 @@ export const applyImportedPdfsToObras = (
     updatedObras: nextObras,
     addedCount,
     updatedCount,
+    configuredCaratulasCount,
     skippedLockedCount,
     createdObras,
     createdCaratulas,
@@ -4647,7 +5720,12 @@ export const applyImportedCroquisImagesToObras = (
           piezas: [],
         };
         nextCaratulas.push(newCar);
-        carIdx = nextCaratulas.length - 1;
+        nextCaratulas.sort((a, b) =>
+          a.letra.trim().toUpperCase().localeCompare(b.letra.trim().toUpperCase(), 'es', {
+            numeric: true,
+          })
+        );
+        carIdx = nextCaratulas.findIndex((c) => c.id === newCar.id);
         createdCaratulas.push(`${targetObra.nombre}-${carLetra}`);
       }
     }
@@ -5061,17 +6139,167 @@ export const mergeParsedObraStructure = (
     );
     if (idx !== -1) {
       const cur = mergedCaratulas[idx];
+      const mergedLotes: Record<string, number> = {
+        ...(cur.loteQuantities || {}),
+        ...(pCar.loteQuantities || {}),
+      };
+      for (const k of Object.keys(pCar.loteQuantities || {})) {
+        if (k.includes('::')) {
+          const bareKey = k.split('::')[0];
+          delete mergedLotes[bareKey];
+          if (bareKey === 'SN') delete mergedLotes['__default__'];
+        }
+      }
+      const mergedEvalLotes: Record<string, number> = {
+        ...(cur.loteEvalQuantities || {}),
+        ...(pCar.loteEvalQuantities || {}),
+      };
+      for (const k of Object.keys(pCar.loteEvalQuantities || {})) {
+        if (k.includes('::')) {
+          const bareKey = k.split('::')[0];
+          delete mergedEvalLotes[bareKey];
+          if (bareKey === 'SN') delete mergedEvalLotes['__default__'];
+        }
+      }
+
+      const nextCant =
+        Object.keys(mergedLotes).length > 0
+          ? sumLoteMap(mergedLotes)
+          : pCar.cantidadPiezas ?? cur.cantidadPiezas;
+      const nextCantEval =
+        Object.keys(mergedEvalLotes).length > 0
+          ? sumLoteMap(mergedEvalLotes)
+          : pCar.cantidadEvaluar ?? cur.cantidadEvaluar;
+
+      const pHasExplicitMethod = pCar.cordonesSoldaduraPC || pCar.empalmeATope;
+      const nextTitulo = !isGenericCaratulaTitle(pCar.titulo)
+        ? pCar.titulo
+        : isGenericCaratulaTitle(cur.titulo) && pCar.titulo
+        ? pCar.titulo
+        : cur.titulo;
+
+      const mergedVariants: Record<string, Partial<ReportData>> = {
+        ...(cur.templateVariants || {}),
+        ...(pCar.templateVariants || {}),
+      };
+
+      // Merge listed pieces + batch-keyed pending slots without duplicating or overwriting evaluated pieces
+      const mergedPiezas = [...cur.piezas];
+      const existingBatchCounts = new Map<string, number>();
+      for (const ep of mergedPiezas) {
+        if (ep.batchKey) {
+          existingBatchCounts.set(ep.batchKey, (existingBatchCounts.get(ep.batchKey) || 0) + 1);
+        }
+      }
+
+      const incomingBatchTotals = new Map<string, number>();
+      for (const pp of pCar.piezas || []) {
+        if (isPendingPlaceholderIdent(pp.identificacion) && pp.batchKey) {
+          incomingBatchTotals.set(pp.batchKey, (incomingBatchTotals.get(pp.batchKey) || 0) + 1);
+        }
+      }
+
+      const addedBatchCounts = new Map<string, number>();
+      for (const pp of pCar.piezas || []) {
+        if (isPendingPlaceholderIdent(pp.identificacion) && pp.batchKey) {
+          const alreadyHave = existingBatchCounts.get(pp.batchKey) || 0;
+          const addedNow = addedBatchCounts.get(pp.batchKey) || 0;
+          const targetTotal = incomingBatchTotals.get(pp.batchKey) || 0;
+          if (alreadyHave + addedNow < targetTotal) {
+            const vTpl = mergedVariants[pp.batchKey];
+            const hydrated = vTpl
+              ? {
+                  ...pp,
+                  reportData: {
+                    ...buildReportForPieza(existing, { ...cur, templateVariants: mergedVariants }, pp, {
+                      ...(vTpl as ReportData),
+                      obra: existing.nombre,
+                      caratula: cur.letra,
+                      identificacionPieza: '',
+                      descripcionPieza: pp.descripcion || cur.titulo,
+                      ensayoNumero: '',
+                      cordonesSoldaduraPC: cur.cordonesSoldaduraPC,
+                      empalmeATope: cur.empalmeATope,
+                      espesoresEvaluados: vTpl.espesoresEvaluados || '',
+                      espesorAla: vTpl.espesorAla || '',
+                      espesorPlaca: vTpl.espesorPlaca || '',
+                      sumatoriaLongitudSoldadura: vTpl.sumatoriaLongitudSoldadura || '',
+                      numeroDetalles: vTpl.numeroDetalles || cur.numeroDetalles,
+                      detalleAEspesor: vTpl.detalleAEspesor || '',
+                      detalleBEspesor: vTpl.detalleBEspesor || '',
+                      detalleCEspesor: vTpl.detalleCEspesor || '',
+                      detalleDEspesor: vTpl.detalleDEspesor || '',
+                      detalleAStatus: vTpl.detalleAStatus || 'VACIO',
+                      detalleBStatus: vTpl.detalleBStatus || 'VACIO',
+                      detalleCStatus: vTpl.detalleCStatus || 'VACIO',
+                      detalleDStatus: vTpl.detalleDStatus || 'VACIO',
+                    } as ReportData),
+                    identificacionPieza: '',
+                  },
+                }
+              : pp;
+            mergedPiezas.push(hydrated);
+            addedBatchCounts.set(pp.batchKey, addedNow + 1);
+          }
+          continue;
+        }
+
+        const pIdx = mergedPiezas.findIndex(
+          (ep) => ep.identificacion.trim().toUpperCase() === pp.identificacion.trim().toUpperCase()
+        );
+        if (pIdx === -1) {
+          mergedPiezas.push(pp);
+        }
+      }
+
+      // Sequentially renumber unassigned placeholder slots (Pendiente #1 .. #N) across merged carátula
+      let placeholderCounter = 1;
+      const normalizedMergedPiezas = sortPiezasForCaratula(
+        mergedPiezas.map((p) =>
+          isPendingPlaceholderIdent(p.identificacion)
+            ? { ...p, identificacion: `Pendiente #${placeholderCounter++}` }
+            : p
+        )
+      );
+
+      const nextEmpalme = pHasExplicitMethod ? pCar.empalmeATope : cur.empalmeATope;
+      const nextPC = pHasExplicitMethod ? pCar.cordonesSoldaduraPC : cur.cordonesSoldaduraPC;
+
       mergedCaratulas[idx] = {
         ...cur,
-        titulo: pCar.titulo || cur.titulo,
+        titulo: nextTitulo,
+        cordonesSoldaduraPC: nextPC,
+        empalmeATope: nextEmpalme,
+        croquisPiezaTipo:
+          cur.croquisCustomImage || pCar.croquisCustomImage
+            ? 'custom'
+            : nextEmpalme && !nextPC
+            ? 'empalme_tope_wah'
+            : cur.croquisPiezaTipo,
+        croquisCustomImage: cur.croquisCustomImage ?? pCar.croquisCustomImage ?? null,
+        numeroDetalles: cur.croquisCustomImage
+          ? cur.numeroDetalles
+          : pCar.numeroDetalles || cur.numeroDetalles,
         ultimoEnsayoRegistrado:
           Math.max(cur.ultimoEnsayoRegistrado || 0, pCar.ultimoEnsayoRegistrado || 0) ||
           undefined,
+        ...(nextCant !== undefined ? { cantidadPiezas: nextCant } : {}),
+        ...(nextCantEval !== undefined ? { cantidadEvaluar: nextCantEval } : {}),
+        ...(Object.keys(mergedLotes).length > 0 ? { loteQuantities: mergedLotes } : {}),
+        ...(Object.keys(mergedEvalLotes).length > 0 ? { loteEvalQuantities: mergedEvalLotes } : {}),
+        ...(Object.keys(mergedVariants).length > 0 ? { templateVariants: mergedVariants } : {}),
+        piezas: normalizedMergedPiezas,
       };
     } else {
       mergedCaratulas.push(pCar);
     }
   });
+
+  mergedCaratulas.sort((a, b) =>
+    a.letra.trim().toUpperCase().localeCompare(b.letra.trim().toUpperCase(), 'es', {
+      numeric: true,
+    })
+  );
 
   const existingHojas = existing.hojasResumen || [];
   const parsedHojas = parsed.hojasResumen || [];
