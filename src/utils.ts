@@ -1478,7 +1478,103 @@ const sumLoteMap = (map?: Record<string, number>): number | undefined => {
   return vals.reduce((acc, v) => acc + v, 0);
 };
 
-const parseControlSheetRows = (rows: string[][], fallbackFileName: string): ObraItem | null => {
+const GENERIC_CONTROL_FILENAMES = new Set([
+  'control',
+  'registro',
+  'registros',
+  'ultimos registros',
+  'ultimos registros ut',
+  'caratula',
+  'caratulas',
+  'planilla',
+  'planillas',
+  'indice',
+  'lista',
+  'listado',
+  'hoja',
+  'hojas',
+  'resumen',
+  'reporte',
+  'reportes',
+  'obra',
+  'obras',
+  'libro1',
+  'sheet1',
+]);
+
+const GENERIC_PREHEADER_CELLS = new Set([
+  'cinter',
+  'cinter srl',
+  'cinter s a',
+  'control',
+  'control de registros',
+  'control de registros ut',
+  'registro',
+  'registros',
+  'ensayo',
+  'ensayos',
+  'ensayo no destructivo',
+  'ensayo no destructivo metodo ultrasonido',
+  'metodo ultrasonido',
+  'ultrasonido',
+  'end',
+  'ut',
+  'caratulas',
+  'indice',
+  'pagina',
+    'hoja',
+  'fecha',
+  'codigo',
+  'emisor',
+  'reviso',
+  'aprobo',
+  'firma',
+  'obra',
+  'listado de caratulas',
+  'resumen de caratulas',
+  'control de caratulas',
+  'planilla de control',
+]);
+
+const cleanControlFilenameToObra = (filename: string): string => {
+  const stem = filename
+    .replace(/\.[^.]+$/, '')
+    .replace(/_[0-9a-f]{8}$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const norm = normalizeHeaderKey(stem);
+  if (!norm || GENERIC_CONTROL_FILENAMES.has(norm)) return '';
+  const stripped = stem
+    .replace(/^(?:obra|control(?:\s+de)?\s+registros?)\s+/i, '')
+    .trim();
+  const strippedNorm = normalizeHeaderKey(stripped);
+  if (!strippedNorm || GENERIC_CONTROL_FILENAMES.has(strippedNorm)) return '';
+  return stripped.toUpperCase();
+};
+
+const GENERIC_CARATULA_TOKENS = new Set([
+  'NA',
+  'UT',
+  'SN',
+  'NO',
+  'SI',
+  'OK',
+  'PC',
+  'DESDE',
+  'HASTA',
+]);
+
+const isValidCaratulaId = (val: string): boolean => {
+  const clean = val.trim().toUpperCase();
+  return Boolean(clean) && /^(?:[A-Z]|[A-Z]\d)$/.test(clean) && !GENERIC_CARATULA_TOKENS.has(clean);
+};
+
+const parseControlSheetRows = (
+  rows: string[][],
+  fallbackFileName: string,
+  options?: { fallbackToFilename?: boolean; sheetName?: string }
+): ObraItem | null => {
   if (rows.length === 0) return null;
 
   // Find header row with CARATULA and DESCRIPCION (+ optional ULTIMO ENSAYO & right-side HOJAS table)
@@ -1493,19 +1589,29 @@ const parseControlSheetRows = (rows: string[][], fallbackFileName: string): Obra
   let hastaCol = -1;
   let mesCol = -1;
 
-  for (let i = 0; i < Math.min(rows.length, 15); i++) {
+  for (let i = 0; i < Math.min(rows.length, 30); i++) {
     const rawRow = rows[i];
     const norm = rawRow.map(normalizeHeaderKey);
     const looksLikeCoverForm = norm.some(
-      (h) => h.includes('tipo pieza') || h.includes('cantidad a evaluar') || h === 'n lote' || h === 'nro lote'
+      (h) => h.includes('cantidad a evaluar') || h === 'n lote' || h === 'nro lote'
     );
     if (looksLikeCoverForm) continue;
 
-    const cIdx = norm.findIndex((h, idx) => {
-      const raw = (rawRow[idx] || '').trim();
-      return !raw.endsWith(':') && (h === 'caratula' || h.startsWith('caratula'));
+    const cIdx = norm.findIndex((h) => {
+      const clean = h.replace(/[:.\-]+$/, '').trim();
+      return clean === 'caratula' || clean === 'caratulas';
     });
-    const dIdx = norm.findIndex((h) => h.includes('descripcion') || h.includes('detalle'));
+    const dIdx = norm.findIndex(
+      (h, idx) =>
+        idx !== cIdx &&
+        (h.includes('descripcion') ||
+          h.includes('detalle') ||
+          h.includes('tipo pieza') ||
+          h.includes('tipo de pieza') ||
+          h.includes('designacion') ||
+          h.includes('elemento') ||
+          h.includes('alcance'))
+    );
     if (cIdx !== -1 && dIdx !== -1) {
       headerRowIdx = i;
       carCol = cIdx;
@@ -1545,17 +1651,82 @@ const parseControlSheetRows = (rows: string[][], fallbackFileName: string): Obra
 
   if (headerRowIdx === -1) return null;
 
-  // Obra name: first non-empty cell before header row, or filename fallback
+  // Obra name: explicit OBRA label first, then first non-generic cell before header row, then sheet/filename fallback
+  const stripTrailingPunct = (val: string) =>
+    val.replace(/[:.\-=\s]+$/g, '').replace(/^[:.\-=\s]+/g, '').trim();
+
   let obraNombre = '';
   for (let i = 0; i < headerRowIdx; i++) {
-    const firstNonEmpty = rows[i].find((c) => c.length > 0);
-    if (firstNonEmpty) {
-      obraNombre = firstNonEmpty.replace(/^OBRA\s*:\s*/i, '').trim().toUpperCase();
-      break;
+    const row = rows[i];
+    for (let j = 0; j < row.length; j++) {
+      const cell = (row[j] || '').trim();
+      if (!cell) continue;
+      const cellNorm = normalizeHeaderKey(cell);
+      if (/^obra(?:\s*[:=\-]|$|\s)/.test(cellNorm)) {
+        const inline = cell.replace(/^obra\s*[:=\-]?\s*/i, '').trim();
+        const inlineClean = stripTrailingPunct(normalizeHeaderKey(inline));
+        if (inline && inlineClean && !GENERIC_PREHEADER_CELLS.has(inlineClean)) {
+          obraNombre = inline.toUpperCase();
+          break;
+        }
+        const nextCell = row.slice(j + 1).find((c) => c.trim().length > 0);
+        const nextClean = nextCell ? stripTrailingPunct(normalizeHeaderKey(nextCell)) : '';
+        if (nextCell && nextClean && !GENERIC_PREHEADER_CELLS.has(nextClean)) {
+          obraNombre = nextCell.trim().toUpperCase();
+          break;
+        }
+      }
+    }
+    if (obraNombre) break;
+  }
+
+  if (!obraNombre) {
+    for (let i = 0; i < headerRowIdx; i++) {
+      const firstNonEmpty = rows[i].find((c) => {
+        const t = c.trim();
+        if (!t) return false;
+        const n = stripTrailingPunct(normalizeHeaderKey(t));
+        if (!n || GENERIC_PREHEADER_CELLS.has(n)) return false;
+        if (
+          /^(?:fecha|c[oó]digo|p[aá]gina|emisor|revis[oó]|aprob[oó])\s*:/i.test(t) ||
+          /^p[aá]gina\s+\d+/i.test(t) ||
+          /^rfa[-\s]/i.test(t) ||
+          /^\d{2}\/\d{2}\/\d{2,4}$/.test(t)
+        ) {
+          return false;
+        }
+        return true;
+      });
+      if (firstNonEmpty) {
+        obraNombre = firstNonEmpty.replace(/^OBRA\s*[:=\-]?\s*/i, '').trim().toUpperCase();
+        break;
+      }
     }
   }
+
+  if (!obraNombre && options?.sheetName) {
+    const sheetNorm = normalizeHeaderKey(options.sheetName);
+    if (
+      sheetNorm &&
+      !/^(hoja|sheet)\s*\d*$/.test(sheetNorm) &&
+      !GENERIC_CONTROL_FILENAMES.has(sheetNorm)
+    ) {
+      obraNombre = options.sheetName.trim().toUpperCase();
+    }
+  }
+
   if (!obraNombre) {
-    obraNombre = fallbackFileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').toUpperCase();
+    const fromFilename = cleanControlFilenameToObra(fallbackFileName);
+    if (fromFilename) {
+      obraNombre = fromFilename;
+    } else if (options?.fallbackToFilename !== false) {
+      obraNombre = fallbackFileName
+        .replace(/\.[^.]+$/, '')
+        .replace(/_[0-9a-f]{8}$/i, '')
+        .replace(/[_-]+/g, ' ')
+        .trim()
+        .toUpperCase();
+    }
   }
 
   // Collect carátulas & merge continuation description rows (e.g. "(HEB300)", "(e= 4,8 y 9,5 mm)")
@@ -1566,15 +1737,44 @@ const parseControlSheetRows = (rows: string[][], fallbackFileName: string): Obra
   }> = [];
   const hojasResumen: HojaResumenItem[] = [];
   const startDataIdx = headerRowIdx + 1;
+  const maxDescCol =
+    ultCol > descCol
+      ? ultCol
+      : hojaCol > descCol
+      ? hojaCol
+      : descCol + 3;
 
   for (let i = startDataIdx; i < rows.length; i++) {
     const row = rows[i];
-    const carRaw = (row[carCol] || '').trim().toUpperCase();
-    const descRaw = (row[descCol] || '').trim();
-    const carNorm = normalizeHeaderKey(carRaw);
+    const joinedRowText = row.join(' ').trim();
+    if (
+      /(?:^|\s)obra\s*[:=\-]/i.test(joinedRowText) ||
+      /^(?:c[oó]digo|fecha|emisor|revis[oó]|aprob[oó])\s*:/i.test(joinedRowText) ||
+      /^p[aá]gina\s+\d+/i.test(joinedRowText) ||
+      /^rfa[-\s]/i.test(joinedRowText)
+    ) {
+      continue;
+    }
 
-    if (carNorm !== 'desde' && carNorm !== 'hasta') {
-      if (carRaw && /^[A-Z0-9]{1,4}$/.test(carRaw)) {
+    const rawCarCell = (row[carCol] || '').trim().toUpperCase();
+    const carRaw = rawCarCell
+      .replace(/^CAR[AÁ]TULA\s*[:.-]?\s*/i, '')
+      .replace(/[.)\-:]+$/, '')
+      .trim();
+    let descRaw = (row[descCol] || '').trim();
+    if (!descRaw && carRaw) {
+      for (let c = descCol + 1; c < Math.min(row.length, maxDescCol); c++) {
+        if ((row[c] || '').trim()) {
+          descRaw = row[c].trim();
+          break;
+        }
+      }
+    }
+    const carNorm = normalizeHeaderKey(carRaw);
+    const matchesObraToken = carRaw.length > 1 && Boolean(obraNombre) && obraNombre.includes(carRaw);
+
+    if (carNorm !== 'desde' && carNorm !== 'hasta' && !matchesObraToken) {
+      if (isValidCaratulaId(carRaw)) {
         const ultRaw = ultCol !== -1 ? (row[ultCol] || '').trim() : '';
         const ultParsed = ultRaw ? parseInt(ultRaw, 10) : NaN;
         collected.push({
@@ -1591,7 +1791,12 @@ const parseControlSheetRows = (rows: string[][], fallbackFileName: string): Obra
     if (hojaCol !== -1) {
       const hojaNumRaw = (row[hojaCol] || '').trim();
       const hojaNum = parseInt(hojaNumRaw, 10);
-      const hojaCar = hojaCarCol !== -1 ? (row[hojaCarCol] || '').trim().toUpperCase() : '';
+      const hojaCarRaw = (hojaCarCol !== -1 ? row[hojaCarCol] || '' : '')
+        .trim()
+        .toUpperCase()
+        .replace(/^CAR[AÁ]TULA\s*[:.-]?\s*/i, '')
+        .trim();
+      const hojaCar = isValidCaratulaId(hojaCarRaw) ? hojaCarRaw : '';
       const loteVal = loteCol !== -1 ? (row[loteCol] || '').trim() : '';
       const desdeRaw = desdeCol !== -1 ? (row[desdeCol] || '').trim() : '';
       const hastaRaw = hastaCol !== -1 ? (row[hastaCol] || '').trim() : '';
@@ -1722,7 +1927,8 @@ const createPendingBatchPiezas = (
 const parseExcelCaratulaCoverSheet = (
   rows: string[][],
   fallbackFileName: string,
-  sheetKey?: string
+  sheetKey?: string,
+  options?: { fallbackToFilename?: boolean }
 ): ObraItem | null => {
   if (rows.length === 0) return null;
   const topRows = rows.slice(0, 20);
@@ -1788,7 +1994,7 @@ const parseExcelCaratulaCoverSheet = (
         const afterColon = colonIdx !== -1 ? cell.slice(colonIdx + 1).trim() : '';
         const raw = afterColon || findNextNonEmpty(row, j);
         const cleaned = raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-        if (cleaned && /^[A-Z0-9]{1,3}$/.test(cleaned) && !['UT', 'TOPE'].includes(cleaned)) {
+        if (cleaned && isValidCaratulaId(cleaned) && cleaned !== 'TOPE') {
           caratulaLetra = cleaned;
         }
       }
@@ -1830,7 +2036,7 @@ const parseExcelCaratulaCoverSheet = (
   }
 
   if (!caratulaLetra) return null;
-  if (!obraNombre) {
+  if (!obraNombre && options?.fallbackToFilename !== false) {
     obraNombre = fallbackFileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').toUpperCase();
   }
 
@@ -1892,7 +2098,10 @@ const parseExcelCaratulaCoverSheet = (
   };
 };
 
-export const parseCaratulaCoverFromPdf = async (file: File): Promise<ObraItem | null> => {
+export const parseCaratulaCoverFromPdf = async (
+  file: File,
+  options?: { fallbackToFilename?: boolean }
+): Promise<ObraItem | null> => {
   const arrayBuffer = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) }).promise;
   if (pdf.numPages < 1) return null;
@@ -2086,7 +2295,7 @@ export const parseCaratulaCoverFromPdf = async (file: File): Promise<ObraItem | 
   const rawCantEval = readBoundedSlot(cantEvalLbl, 999, cantRowY, tableHeaderY + 5, carRowY - 5);
 
   const caratulaLetra = rawCar.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  if (!caratulaLetra || !/^[A-Z0-9]{1,3}$/.test(caratulaLetra) || ['UT', 'NO', 'SI'].includes(caratulaLetra)) {
+  if (!caratulaLetra || !isValidCaratulaId(caratulaLetra)) {
     return null;
   }
 
@@ -2225,7 +2434,7 @@ export const parseCaratulaCoverFromPdf = async (file: File): Promise<ObraItem | 
     return !isNaN(n) && n > max ? n : max;
   }, 0);
 
-  if (!obraNombre) {
+  if (!obraNombre && options?.fallbackToFilename !== false) {
     obraNombre = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').toUpperCase();
   }
 
@@ -2272,11 +2481,268 @@ export const parseCaratulaCoverFromPdf = async (file: File): Promise<ObraItem | 
   };
 };
 
-export const parseObraFromFile = async (file: File): Promise<ObraItem | null> => {
+export const parseControlSheetFromPdf = async (
+  file: File,
+  options?: { fallbackToFilename?: boolean }
+): Promise<ObraItem | null> => {
+  const arrayBuffer = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) }).promise;
+  if (pdf.numPages < 1) return null;
+
+  const page1 = await pdf.getPage(1);
+  const page1Rows = await extractPdfTextRows(page1);
+  if (page1Rows.length === 0) return null;
+
+  const fullText = page1Rows.map((r) => r.text).join('\n');
+  const normFull = normalizeHeaderKey(fullText);
+
+  if (
+    normFull.includes('planilla registro perteneciente') ||
+    normFull.includes('tabla registro ensayo') ||
+    normFull.includes('rfa 09 52')
+  ) {
+    return null;
+  }
+
+  // Exclude standard UT/TOPE cover form
+  if (
+    normFull.includes('caratula') &&
+    (normFull.includes('cantidad a evaluar') ||
+      normFull.includes('soldaduras con pc') ||
+      (normFull.includes('tipo pieza') && normFull.includes('tope')))
+  ) {
+    return null;
+  }
+
+  // Locate header band (allowing <= 10pt Y offset when merged cells center CARATULA and DESCRIPCION slightly differently)
+  let headerRowIdx = -1;
+  let headerBandItems: PdfTextCell[] = [];
+  const isDescHeaderStr = (n: string) =>
+    n.includes('descripcion') ||
+    n.includes('detalle') ||
+    n.includes('tipo pieza') ||
+    n.includes('tipo de pieza') ||
+    n.includes('designacion') ||
+    n.includes('elemento') ||
+    n.includes('alcance');
+
+  for (let i = 0; i < Math.min(page1Rows.length, 30); i++) {
+    const bandRows = page1Rows.filter((r) => Math.abs(r.y - page1Rows[i].y) <= 10);
+    const bandItems = bandRows.flatMap((r) => r.items).sort((a, b) => a.x - b.x);
+    const bandNorm = normalizeHeaderKey(bandItems.map((it) => it.str).join(' '));
+    const hasCar = /\bcaratula\b/.test(bandNorm);
+    const hasDesc = isDescHeaderStr(bandNorm);
+    if (hasCar && hasDesc) {
+      headerRowIdx = page1Rows.findIndex((r) => r === bandRows[bandRows.length - 1]);
+      if (headerRowIdx === -1) headerRowIdx = i;
+      headerBandItems = bandItems;
+      break;
+    }
+  }
+  if (headerRowIdx === -1) return null;
+
+  const headerItems = headerBandItems;
+  const descItem = headerItems.find((it) => {
+    const n = normalizeHeaderKey(it.str);
+    return (
+      isDescHeaderStr(n) ||
+      n === 'tipo'
+    );
+  });
+  if (!descItem) return null;
+
+  const carItem =
+    headerItems.find(
+      (it) => it.x < descItem.x && normalizeHeaderKey(it.str).startsWith('caratula')
+    ) || headerItems.find((it) => normalizeHeaderKey(it.str).startsWith('caratula'));
+  if (!carItem) return null;
+  if (carItem.str.trim().endsWith(':') && descItem.str.trim().endsWith(':')) {
+    return null;
+  }
+
+  const ultItem = headerItems.find(
+    (it) => it.x > descItem.x && normalizeHeaderKey(it.str).includes('ultimo')
+  );
+  const hojaItem = headerItems.find(
+    (it) => it.x > descItem.x && normalizeHeaderKey(it.str).includes('hoja')
+  );
+  const hojaCarItem = hojaItem
+    ? headerItems.find(
+        (it) => it.x > hojaItem.x && normalizeHeaderKey(it.str).startsWith('caratula')
+      )
+    : undefined;
+  const loteItem = hojaItem
+    ? headerItems.find((it) => it.x > hojaItem.x && normalizeHeaderKey(it.str).includes('lote'))
+    : undefined;
+  const mesItem = hojaItem
+    ? headerItems.find((it) => it.x > hojaItem.x && normalizeHeaderKey(it.str).includes('mes'))
+    : undefined;
+
+  let desdeItem: PdfTextCell | undefined;
+  let hastaItem: PdfTextCell | undefined;
+  const subRow = page1Rows[headerRowIdx + 1];
+  if (subRow && hojaItem) {
+    const subNorm = normalizeHeaderKey(subRow.text);
+    if (subNorm.includes('desde') || subNorm.includes('hasta')) {
+      desdeItem = subRow.items.find(
+        (it) => it.x > hojaItem.x && normalizeHeaderKey(it.str) === 'desde'
+      );
+      hastaItem = subRow.items.find(
+        (it) => it.x > hojaItem.x && normalizeHeaderKey(it.str) === 'hasta'
+      );
+    }
+  }
+
+  // Build ordered columns (carCol=0, descCol=1, ...)
+  interface PdfColDef {
+    idx: number;
+    header: string;
+    minX: number;
+    maxX: number;
+  }
+  const rightDescStop = headerItems.find((it) => {
+    if (it.x <= descItem.x + descItem.w + 8) return false;
+    const n = normalizeHeaderKey(it.str).replace(/[:.\-]+$/, '');
+    return (
+      n.includes('ultimo') ||
+      n.includes('hoja') ||
+      n.includes('cantidad') ||
+      n === 'cant' ||
+      n.includes('lote') ||
+      n.includes('espesor') ||
+      n.includes('observ') ||
+      n.includes('estado') ||
+      n.includes('fecha') ||
+      n.includes('metodo') ||
+      n.includes('norma')
+    );
+  });
+  const leftOfCarHeader = [...headerItems]
+    .reverse()
+    .find((it) => it.x + it.w < carItem.x - 6);
+  const carLeftBound = leftOfCarHeader
+    ? (leftOfCarHeader.x + leftOfCarHeader.w + carItem.x) / 2
+    : Math.max(-999, carItem.x - 35);
+
+  const cols: PdfColDef[] = [];
+  const carRightBound = Math.min(carItem.x + carItem.w + 18, descItem.x - 4);
+  const descRightBound = ultItem
+    ? ultItem.x - 10
+    : hojaItem
+    ? hojaItem.x - 10
+    : rightDescStop
+    ? rightDescStop.x - 8
+    : 9999;
+
+  cols.push({ idx: 0, header: 'CARATULA', minX: carLeftBound, maxX: carRightBound });
+  cols.push({ idx: 1, header: 'DESCRIPCION', minX: carRightBound, maxX: descRightBound });
+  if (ultItem) {
+    cols.push({
+      idx: cols.length,
+      header: 'ULTIMO ENSAYO REGISTRADO',
+      minX: descRightBound,
+      maxX: hojaItem ? hojaItem.x - 8 : 9999,
+    });
+  }
+  if (hojaItem) {
+    const rightAnchors: Array<{ header: string; x: number }> = [
+      { header: 'N DE HOJA', x: hojaItem.x },
+      ...(hojaCarItem ? [{ header: 'CARATULA', x: hojaCarItem.x }] : []),
+      ...(loteItem ? [{ header: 'LOTE', x: loteItem.x }] : []),
+      ...(desdeItem ? [{ header: 'DESDE', x: desdeItem.x }] : []),
+      ...(hastaItem ? [{ header: 'HASTA', x: hastaItem.x }] : []),
+      ...(mesItem ? [{ header: 'MES DE REGISTRO', x: mesItem.x }] : []),
+    ].sort((a, b) => a.x - b.x);
+
+    for (let k = 0; k < rightAnchors.length; k++) {
+      const cur = rightAnchors[k];
+      const next = rightAnchors[k + 1];
+      const prevMax = cols[cols.length - 1].maxX;
+      const minX = k === 0 ? prevMax : (rightAnchors[k - 1].x + cur.x) / 2;
+      const maxX = next ? (cur.x + next.x) / 2 : 9999;
+      cols.push({ idx: cols.length, header: cur.header, minX, maxX });
+    }
+  }
+
+  const tableRows: string[][] = [];
+  const preHeaderEnd = page1Rows.findIndex((r) => Math.abs(r.y - page1Rows[headerRowIdx].y) <= 10);
+  for (let i = 0; i < (preHeaderEnd !== -1 ? preHeaderEnd : headerRowIdx); i++) {
+    tableRows.push(page1Rows[i].items.map((it) => it.str.trim()).filter(Boolean));
+  }
+  tableRows.push(cols.map((c) => c.header));
+
+  const mapPageRowsToCols = (rows: PdfTextRow[], startIdx: number) => {
+    for (let i = startIdx; i < rows.length; i++) {
+      const row = rows[i];
+      const rowText = row.text.trim();
+      const rowNorm = normalizeHeaderKey(rowText);
+      if (/\bcaratula\b/.test(rowNorm) && isDescHeaderStr(rowNorm)) continue;
+      if (rowNorm === 'desde hasta' || rowNorm === 'desde' || rowNorm === 'hasta') continue;
+      if (
+        /\bobra\s*[:=\-]/i.test(rowText) ||
+        /^p[aá]gina\s+\d+/i.test(rowText) ||
+        /\bc[oó]digo\s*:/i.test(rowText) ||
+        /^\s*rfa[-\s]/i.test(rowText)
+      ) {
+        continue;
+      }
+      const out = new Array<string>(cols.length).fill('');
+      for (const item of row.items) {
+        const cx = item.x + Math.min(item.w * 0.2, 6);
+        const col = cols.find((c) => cx >= c.minX && cx < c.maxX);
+        if (!col) continue;
+        out[col.idx] = out[col.idx] ? `${out[col.idx]} ${item.str}` : item.str;
+      }
+      if (out.some((cell) => cell.trim().length > 0)) {
+        tableRows.push(out.map((cell) => cell.trim()));
+      }
+    }
+  };
+
+  const dataStart = subRow && (desdeItem || hastaItem) ? headerRowIdx + 2 : headerRowIdx + 1;
+  mapPageRowsToCols(page1Rows, dataStart);
+
+  for (let p = 2; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const pRows = await extractPdfTextRows(page);
+    if (pRows.length === 0) continue;
+
+    // Detect if page p is a horizontal overflow page (e.g. Nº DE HOJA / DESDE / HASTA without DESCRIPCION)
+    const pTopNorm = normalizeHeaderKey(pRows.slice(0, 12).map((r) => r.text).join('\n'));
+    const hasRightHojasHeader =
+      (pTopNorm.includes('de hoja') || (pTopNorm.includes('desde') && pTopNorm.includes('hasta'))) &&
+      !isDescHeaderStr(pTopNorm);
+    if (hasRightHojasHeader) {
+      continue;
+    }
+
+    // If page p repeats the main table header, skip its repeated banner + header rows
+    let pStart = 0;
+    for (let i = 0; i < Math.min(pRows.length, 15); i++) {
+      const rn = normalizeHeaderKey(pRows[i].text);
+      if (/\bcaratula\b/.test(rn) && isDescHeaderStr(rn)) {
+        const pSub = normalizeHeaderKey(pRows[i + 1]?.text || '');
+        pStart = pSub.includes('desde') || pSub.includes('hasta') ? i + 2 : i + 1;
+        break;
+      }
+    }
+    mapPageRowsToCols(pRows, pStart);
+  }
+
+  return parseControlSheetRows(tableRows, file.name, options);
+};
+
+export const parseObraFromFile = async (
+  file: File,
+  options?: { fallbackToFilename?: boolean }
+): Promise<ObraItem | null> => {
   const name = file.name.toLowerCase();
 
   if (name.endsWith('.pdf')) {
-    return parseCaratulaCoverFromPdf(file);
+    return (
+      (await parseCaratulaCoverFromPdf(file, options)) ||
+      (await parseControlSheetFromPdf(file, options))
+    );
   }
 
   if (name.endsWith('.csv') || name.endsWith('.txt') || name.endsWith('.tsv')) {
@@ -2285,7 +2751,10 @@ export const parseObraFromFile = async (file: File): Promise<ObraItem | null> =>
     const sample = lines.slice(0, 5).join('\n');
     const delimiter = sample.includes(';') ? ';' : sample.includes('\t') ? '\t' : ',';
     const rows = lines.map((line) => line.split(delimiter).map((c) => c.trim()));
-    return parseControlSheetRows(rows, file.name) || parseExcelCaratulaCoverSheet(rows, file.name);
+    return (
+      parseControlSheetRows(rows, file.name, options) ||
+      parseExcelCaratulaCoverSheet(rows, file.name, undefined, options)
+    );
   }
 
   const buffer = await file.arrayBuffer();
@@ -2300,8 +2769,8 @@ export const parseObraFromFile = async (file: File): Promise<ObraItem | null> =>
       Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : []
     );
     const parsedSheet =
-      parseControlSheetRows(rows, file.name) ||
-      parseExcelCaratulaCoverSheet(rows, file.name, sheetName);
+      parseControlSheetRows(rows, file.name, { ...options, sheetName }) ||
+      parseExcelCaratulaCoverSheet(rows, file.name, sheetName, options);
     if (parsedSheet) {
       combined = combined ? mergeParsedObraStructure(combined, parsedSheet) : parsedSheet;
     }
@@ -4357,8 +4826,8 @@ export const parseCinterPdfPlanilla = async (
   for (const row of page1Rows) {
     const norm = normalizeHeaderKey(row.text);
     if (norm.includes('planilla registro') || (norm.includes('caratula') && norm.includes('obra'))) {
-      const carM = row.text.match(/car[aá]tula:\s*([A-Z0-9]{1,3})(?=\s|$|\bOBRA)/i);
-      if (carM && carM[1].toUpperCase() !== 'OBRA') {
+      const carM = row.text.match(/car[aá]tula:\s*([A-Z]\d?)(?=\s|$|\bOBRA)/i);
+      if (carM && isValidCaratulaId(carM[1])) {
         caratula = carM[1].toUpperCase();
       } else {
         const carLbl = row.items.find((it) => normalizeHeaderKey(it.str).includes('caratula'));
@@ -4377,7 +4846,7 @@ export const parseCinterPdfPlanilla = async (
             .join(' ')
             .trim();
           const cleaned = val.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-          if (cleaned && /^[A-Z0-9]{1,3}$/.test(cleaned)) {
+          if (cleaned && isValidCaratulaId(cleaned)) {
             caratula = cleaned;
           }
         }
@@ -5532,7 +6001,7 @@ export const parseCroquisImageFilename = (
         // Fallback: treat first segment as obra, second as carátula if <= 2 chars, rest as code/qty
         obraNombre = parts[0].toUpperCase();
         obraExplicit = true;
-        if (parts[1].length <= 2 && /^[A-Za-z0-9]+$/.test(parts[1])) {
+        if (isValidCaratulaId(parts[1])) {
           caratulaLetra = parts[1].toUpperCase();
           caratulaExplicit = true;
           codeAndQtyParts = parts.slice(2);
@@ -5971,11 +6440,17 @@ const GENERIC_FOLDER_NAMES = new Set([
   'obra',
   'proyectos',
   'proyecto',
+  'cliente',
+  'clientes',
+  'trabajo',
+  'trabajos',
   'croquis',
+  'croquis piezas',
   'planos',
   'plano',
   'planillas',
   'planilla',
+  'planillas ut',
   'pdf',
   'pdfs',
   'imagenes',
@@ -5995,13 +6470,40 @@ const GENERIC_FOLDER_NAMES = new Set([
   'ensayos',
   'informes',
   'reportes',
+  'reporte',
   'control',
+  'registro',
+  'registros',
+  'hoja',
+  'hojas',
+  'certificados',
+  'anexos',
+  'varios',
+  'otros',
   'carpeta',
   'nueva carpeta',
   'new folder',
   'piezas',
   'caratulas',
   'carátulas',
+  'lote',
+  'lotes',
+  'viga',
+  'vigas',
+  'columna',
+  'columnas',
+  'marco',
+  'marcos',
+  'carrilera',
+  'carrileras',
+  'puntal',
+  'puntales',
+  'empalme',
+  'empalmes',
+  'tope',
+  'soldadura',
+  'soldaduras',
+  'pc',
   'descargas',
   'downloads',
   'desktop',
@@ -6035,8 +6537,8 @@ export const inferFolderContextFromPath = (relativePath: string): FolderPathCont
     }
   }
 
-  // 2. Scan from innermost directory (excluding carátula folder & generic containers) for Obra name
-  for (let i = dirs.length - 1; i >= 0; i--) {
+  // 2. Scan from outermost directory inwards (skipping generic containers, carátula, lotes, years) for Obra name
+  for (let i = 0; i < dirs.length; i++) {
     if (i === carDirIndex) continue;
     const raw = dirs[i];
     const cleaned = raw.replace(/^obra[\s_-]+/i, '').trim();
@@ -6044,6 +6546,9 @@ export const inferFolderContextFromPath = (relativePath: string): FolderPathCont
     const lowClean = cleaned.toLowerCase();
     if (!cleaned) continue;
     if (GENERIC_FOLDER_NAMES.has(lowRaw) || GENERIC_FOLDER_NAMES.has(lowClean)) {
+      continue;
+    }
+    if (/^(?:lote|hoja|car[aá]tula)[\s_-]*\d*$/i.test(lowRaw) || /^20\d{2}$/.test(lowRaw)) {
       continue;
     }
     folderObra = cleaned.toUpperCase();
@@ -6132,7 +6637,17 @@ export const mergeParsedObraStructure = (
   existing: ObraItem,
   parsed: ObraItem
 ): ObraItem => {
-  const mergedCaratulas = [...existing.caratulas];
+  const hasLetteredParsed = parsed.caratulas.some((c) => isValidCaratulaId(c.letra));
+  const mergedCaratulas = hasLetteredParsed
+    ? existing.caratulas.filter((c) => {
+        if (isValidCaratulaId(c.letra)) return true;
+        // Prune previously mis-imported bogus carátulas (e.g. 1..10 from Nº DE HOJA or PE01 from TECPE01)
+        const hasRealPiezas = c.piezas.some(
+          (p) => !isPendingPlaceholderIdent(p.identificacion) || isPiezaEvaluada(p)
+        );
+        return hasRealPiezas;
+      })
+    : [...existing.caratulas];
   parsed.caratulas.forEach((pCar) => {
     const idx = mergedCaratulas.findIndex(
       (c) => c.letra.trim().toUpperCase() === pCar.letra.trim().toUpperCase()

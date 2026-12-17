@@ -29,6 +29,7 @@ import {
   parseCaratulaBaseImageFilename,
   parseCaratulaCoverFromPdf,
   parseCinterPdfPlanilla,
+  parseControlSheetFromPdf,
   parseCroquisImageFilename,
   ParsedCroquisImageMeta,
   ParsedLogoMeta,
@@ -347,71 +348,116 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       const createdCoverObras: string[] = [];
       const touchedCoverObraIds = new Set<string>();
       const touchedCoverCarIds = new Set<string>();
-      const parsed: ParsedPdfPlanillaResult[] = [];
+      const rawStructures: Array<{
+        file: File;
+        obra: ObraItem;
+        isControl: boolean;
+      }> = [];
+      const rawPlanillas: ParsedPdfPlanillaResult[] = [];
 
       for (const f of files) {
         try {
-          const coverObra = await parseCaratulaCoverFromPdf(f);
+          const coverObra = await parseCaratulaCoverFromPdf(f, { fallbackToFilename: false });
           if (coverObra) {
-            let targetIdx = -1;
-            if (scope?.fixedObraId) {
-              targetIdx = workingObras.findIndex((o) => o.id === scope.fixedObraId);
-            }
-            if (targetIdx === -1) {
-              targetIdx = workingObras.findIndex(
-                (o) => o.nombre.trim().toUpperCase() === coverObra.nombre.trim().toUpperCase()
-              );
-            }
-            if (targetIdx !== -1) {
-              const targetObra = workingObras[targetIdx];
-              const adjustedCover: ObraItem =
-                scope?.fixedCaratulaId && coverObra.caratulas.length === 1
-                  ? {
-                      ...coverObra,
-                      caratulas: coverObra.caratulas.map((c) => {
-                        const fixedCar = targetObra.caratulas.find(
-                          (tc) => tc.id === scope.fixedCaratulaId
-                        );
-                        return fixedCar ? { ...c, letra: fixedCar.letra } : c;
-                      }),
-                    }
-                  : coverObra;
-              const prevCount = targetObra.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
-              const merged = mergeParsedObraStructure(targetObra, adjustedCover);
-              const nextCount = merged.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
-              if (nextCount > prevCount) coverAddedPiezasCount += nextCount - prevCount;
-              workingObras[targetIdx] = merged;
-              touchedCoverObraIds.add(merged.id);
-              for (const pc of adjustedCover.caratulas) {
-                const mc = merged.caratulas.find(
-                  (c) => c.letra.trim().toUpperCase() === pc.letra.trim().toUpperCase()
-                );
-                if (mc) touchedCoverCarIds.add(mc.id);
-              }
-            } else {
-              workingObras = [coverObra, ...workingObras];
-              touchedCoverObraIds.add(coverObra.id);
-              coverObra.caratulas.forEach((c) => {
-                touchedCoverCarIds.add(c.id);
-                coverAddedPiezasCount += c.piezas.length;
-              });
-              createdCoverObras.push(coverObra.nombre);
-            }
-            coverCount++;
+            rawStructures.push({ file: f, obra: coverObra, isControl: false });
+            continue;
+          }
+          const controlObra = await parseControlSheetFromPdf(f, { fallbackToFilename: false });
+          if (controlObra) {
+            rawStructures.push({ file: f, obra: controlObra, isControl: true });
             continue;
           }
 
           const res = await parseCinterPdfPlanilla(f, blankReport);
-          if (res) parsed.push(res);
+          if (res) rawPlanillas.push(res);
         } catch (fileErr) {
           console.error(`Error procesando PDF ${f.name}`, fileErr);
         }
       }
 
-      if (parsed.length === 0 && coverCount === 0) {
+      if (rawPlanillas.length === 0 && rawStructures.length === 0) {
         onNotify('No se pudieron leer datos válidos de los archivos PDF seleccionados');
         return;
       }
+
+      const explicitObraNames = new Set<string>();
+      for (const s of rawStructures) {
+        if (s.obra.nombre.trim()) explicitObraNames.add(s.obra.nombre.trim().toUpperCase());
+      }
+      for (const p of rawPlanillas) {
+        if (p.obra.trim()) explicitObraNames.add(p.obra.trim().toUpperCase());
+      }
+      const batchSingleObra =
+        explicitObraNames.size === 1 ? Array.from(explicitObraNames)[0] : '';
+
+      // Apply control sheets before cover forms so carátula descriptions are preserved
+      const orderedStructures = [
+        ...rawStructures.filter((s) => s.isControl),
+        ...rawStructures.filter((s) => !s.isControl),
+      ];
+
+      for (const { file: f, obra: parsedStructure } of orderedStructures) {
+        const resolvedNombre =
+          parsedStructure.nombre.trim() ||
+          batchSingleObra ||
+          (scope?.fixedObraId
+            ? workingObras.find((o) => o.id === scope.fixedObraId)?.nombre || ''
+            : '') ||
+          selectedObra?.nombre ||
+          f.name.replace(/\.[^.]+$/, '').replace(/_[0-9a-f]{8}$/i, '').replace(/[_-]+/g, ' ').toUpperCase();
+        const coverObra: ObraItem = { ...parsedStructure, nombre: resolvedNombre };
+
+        let targetIdx = -1;
+        if (scope?.fixedObraId) {
+          targetIdx = workingObras.findIndex((o) => o.id === scope.fixedObraId);
+        }
+        if (targetIdx === -1) {
+          targetIdx = workingObras.findIndex(
+            (o) => o.nombre.trim().toUpperCase() === coverObra.nombre.trim().toUpperCase()
+          );
+        }
+        if (targetIdx !== -1) {
+          const targetObra = workingObras[targetIdx];
+          const adjustedCover: ObraItem =
+            scope?.fixedCaratulaId && coverObra.caratulas.length === 1
+              ? {
+                  ...coverObra,
+                  caratulas: coverObra.caratulas.map((c) => {
+                    const fixedCar = targetObra.caratulas.find(
+                      (tc) => tc.id === scope.fixedCaratulaId
+                    );
+                    return fixedCar ? { ...c, letra: fixedCar.letra } : c;
+                  }),
+                }
+              : coverObra;
+          const prevCount = targetObra.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
+          const merged = mergeParsedObraStructure(targetObra, adjustedCover);
+          const nextCount = merged.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
+          if (nextCount > prevCount) coverAddedPiezasCount += nextCount - prevCount;
+          workingObras[targetIdx] = merged;
+          touchedCoverObraIds.add(merged.id);
+          for (const pc of adjustedCover.caratulas) {
+            const mc = merged.caratulas.find(
+              (c) => c.letra.trim().toUpperCase() === pc.letra.trim().toUpperCase()
+            );
+            if (mc) touchedCoverCarIds.add(mc.id);
+          }
+        } else {
+          workingObras = [coverObra, ...workingObras];
+          touchedCoverObraIds.add(coverObra.id);
+          coverObra.caratulas.forEach((c) => {
+            touchedCoverCarIds.add(c.id);
+            coverAddedPiezasCount += c.piezas.length;
+          });
+          createdCoverObras.push(coverObra.nombre);
+        }
+        coverCount++;
+      }
+
+      const parsed = rawPlanillas.map((p) => ({
+        ...p,
+        obra: p.obra || batchSingleObra || selectedObra?.nombre || '',
+      }));
 
       const outcome =
         parsed.length > 0
@@ -780,18 +826,29 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       let baseCaratulaCroquisCount = 0;
       let logosAssignedCount = 0;
 
-      const parsedPdfs: ParsedPdfPlanillaResult[] = [];
-      const parsedCroquisImages: Array<{
+      const rawStructureItems: Array<{
+        file: File;
+        parsedObra: ObraItem;
+        isControlSheet: boolean;
+        folderCtx: ReturnType<typeof inferFolderContextFromPath>;
+      }> = [];
+      const rawPdfItems: Array<{
+        pdfRes: ParsedPdfPlanillaResult;
+        folderCtx: ReturnType<typeof inferFolderContextFromPath>;
+      }> = [];
+      const rawCroquisItems: Array<{
         meta: ParsedCroquisImageMeta;
         imageDataUrl: string;
         metadataPatch?: Partial<ReportData>;
+        folderCtx: ReturnType<typeof inferFolderContextFromPath>;
       }> = [];
-      const caratulaBaseItems: Array<{
+      const rawBaseCarItems: Array<{
         obraNombre: string;
         obraExplicit: boolean;
         caratulaLetra: string;
         imageDataUrl: string;
         numeroDetalles?: number;
+        folderCtx: ReturnType<typeof inferFolderContextFromPath>;
       }> = [];
       const logoItems: Array<{
         meta: ParsedLogoMeta;
@@ -818,7 +875,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         subtreeObraNames.set(subtreeKey, set);
       };
 
-      // 1. Classify & read all files inside the folder
+      // 1. Parse all files first without committing so single-obra files propagate to companion files
       for (const { file, relativePath } of validItems) {
         const folderCtx = inferFolderContextFromPath(relativePath);
         const fbObra =
@@ -835,52 +892,14 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
         if (isSpreadsheetFile(file)) {
           try {
-            const parsedObra = await parseObraFromFile(file);
+            const parsedObra = await parseObraFromFile(file, { fallbackToFilename: false });
             if (parsedObra) {
-              const resolvedName =
-                parsedObra.nombre && parsedObra.nombre !== 'OBRA IMPORTADA'
-                  ? parsedObra.nombre
-                  : fbObra || parsedObra.nombre;
-              const normalizedParsed: ObraItem = { ...parsedObra, nombre: resolvedName };
-
-              let targetIdx = -1;
-              if (scope?.fixedObraId) {
-                targetIdx = workingObras.findIndex((o) => o.id === scope.fixedObraId);
-              }
-              if (targetIdx === -1) {
-                targetIdx = workingObras.findIndex(
-                  (o) => o.nombre.trim().toUpperCase() === normalizedParsed.nombre.trim().toUpperCase()
-                );
-              }
-
-              if (targetIdx !== -1) {
-                const prevLetters = new Set(
-                  workingObras[targetIdx].caratulas.map((c) => c.letra.trim().toUpperCase())
-                );
-                const merged = mergeParsedObraStructure(workingObras[targetIdx], normalizedParsed);
-                workingObras[targetIdx] = merged;
-                touchedObraIds.add(merged.id);
-                for (const pc of normalizedParsed.caratulas) {
-                  const pLetter = pc.letra.trim().toUpperCase();
-                  const mc = merged.caratulas.find(
-                    (c) => c.letra.trim().toUpperCase() === pLetter
-                  );
-                  if (mc) touchedCaratulaIds.add(mc.id);
-                  if (!prevLetters.has(pLetter)) {
-                    createdCaratulas.push(`${merged.nombre}-${pLetter}`);
-                  }
-                }
-                recordSubtreeObra(folderCtx.parentSubtreeKey, merged.nombre);
-              } else {
-                workingObras = [normalizedParsed, ...workingObras];
-                touchedObraIds.add(normalizedParsed.id);
-                createdObras.push(normalizedParsed.nombre);
-                for (const pc of normalizedParsed.caratulas) {
-                  touchedCaratulaIds.add(pc.id);
-                  createdCaratulas.push(`${normalizedParsed.nombre}-${pc.letra.trim().toUpperCase()}`);
-                }
-                recordSubtreeObra(folderCtx.parentSubtreeKey, normalizedParsed.nombre);
-              }
+              rawStructureItems.push({
+                file,
+                parsedObra,
+                isControlSheet: true,
+                folderCtx,
+              });
             }
           } catch (err) {
             console.error(`Error leyendo planilla de obra ${file.name}`, err);
@@ -908,14 +927,12 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 blankReport
               );
               if (imageDataUrl) {
-                caratulaBaseItems.push({
+                rawBaseCarItems.push({
                   ...baseCarMeta,
                   imageDataUrl,
                   numeroDetalles: metadataPatch.numeroDetalles,
+                  folderCtx,
                 });
-                if (baseCarMeta.obraNombre) {
-                  recordSubtreeObra(folderCtx.parentSubtreeKey, baseCarMeta.obraNombre);
-                }
               }
             } catch (err) {
               console.error(`Error leyendo carátula base ${file.name}`, err);
@@ -931,10 +948,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 blankReport
               );
               if (imageDataUrl) {
-                parsedCroquisImages.push({ meta: croquisMeta, imageDataUrl, metadataPatch });
-                if (croquisMeta.obraNombre) {
-                  recordSubtreeObra(folderCtx.parentSubtreeKey, croquisMeta.obraNombre);
-                }
+                rawCroquisItems.push({ meta: croquisMeta, imageDataUrl, metadataPatch, folderCtx });
               }
             } catch (err) {
               console.error(`Error leyendo croquis ${file.name}`, err);
@@ -945,64 +959,26 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
 
         if (isPdfFile(file)) {
           try {
-            const coverObra = await parseCaratulaCoverFromPdf(file);
+            const coverObra = await parseCaratulaCoverFromPdf(file, { fallbackToFilename: false });
             if (coverObra) {
-              const resolvedName =
-                coverObra.nombre && coverObra.nombre !== 'OBRA IMPORTADA'
-                  ? coverObra.nombre
-                  : fbObra || coverObra.nombre;
-              const normalizedCover: ObraItem = { ...coverObra, nombre: resolvedName };
-
-              let targetIdx = -1;
-              if (scope?.fixedObraId) {
-                targetIdx = workingObras.findIndex((o) => o.id === scope.fixedObraId);
-              }
-              if (targetIdx === -1) {
-                targetIdx = workingObras.findIndex(
-                  (o) =>
-                    o.nombre.trim().toUpperCase() === normalizedCover.nombre.trim().toUpperCase()
-                );
-              }
-
-              if (targetIdx !== -1) {
-                const prevLetters = new Set(
-                  workingObras[targetIdx].caratulas.map((c) => c.letra.trim().toUpperCase())
-                );
-                const prevCount = workingObras[targetIdx].caratulas.reduce(
-                  (acc, c) => acc + c.piezas.length,
-                  0
-                );
-                const merged = mergeParsedObraStructure(workingObras[targetIdx], normalizedCover);
-                const nextCount = merged.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
-                if (nextCount > prevCount) {
-                  addedPiezasCount += nextCount - prevCount;
-                }
-                workingObras[targetIdx] = merged;
-                touchedObraIds.add(merged.id);
-                for (const pc of normalizedCover.caratulas) {
-                  const pLetter = pc.letra.trim().toUpperCase();
-                  const mc = merged.caratulas.find(
-                    (c) => c.letra.trim().toUpperCase() === pLetter
-                  );
-                  if (mc) touchedCaratulaIds.add(mc.id);
-                  if (!prevLetters.has(pLetter)) {
-                    createdCaratulas.push(`${merged.nombre}-${pLetter}`);
-                  }
-                }
-                configuredCaratulasCount++;
-                recordSubtreeObra(folderCtx.parentSubtreeKey, merged.nombre);
-              } else {
-                workingObras = [normalizedCover, ...workingObras];
-                touchedObraIds.add(normalizedCover.id);
-                createdObras.push(normalizedCover.nombre);
-                for (const pc of normalizedCover.caratulas) {
-                  touchedCaratulaIds.add(pc.id);
-                  addedPiezasCount += pc.piezas.length;
-                  createdCaratulas.push(`${normalizedCover.nombre}-${pc.letra.trim().toUpperCase()}`);
-                }
-                configuredCaratulasCount++;
-                recordSubtreeObra(folderCtx.parentSubtreeKey, normalizedCover.nombre);
-              }
+              rawStructureItems.push({
+                file,
+                parsedObra: coverObra,
+                isControlSheet: false,
+                folderCtx,
+              });
+              continue;
+            }
+            const controlPdfObra = await parseControlSheetFromPdf(file, {
+              fallbackToFilename: false,
+            });
+            if (controlPdfObra) {
+              rawStructureItems.push({
+                file,
+                parsedObra: controlPdfObra,
+                isControlSheet: true,
+                folderCtx,
+              });
               continue;
             }
           } catch (err) {
@@ -1017,14 +993,12 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 blankReport
               );
               if (imageDataUrl) {
-                caratulaBaseItems.push({
+                rawBaseCarItems.push({
                   ...baseCarMeta,
                   imageDataUrl,
                   numeroDetalles: metadataPatch.numeroDetalles,
+                  folderCtx,
                 });
-                if (baseCarMeta.obraNombre) {
-                  recordSubtreeObra(folderCtx.parentSubtreeKey, baseCarMeta.obraNombre);
-                }
               }
             } catch (err) {
               console.error(`Error leyendo PDF de carátula ${file.name}`, err);
@@ -1035,15 +1009,7 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
           try {
             const pdfRes = await parseCinterPdfPlanilla(file, blankReport);
             if (pdfRes) {
-              const normalizedRes: ParsedPdfPlanillaResult = {
-                ...pdfRes,
-                obra: pdfRes.obra || fbObra,
-                caratula: pdfRes.caratula || fbCar,
-              };
-              parsedPdfs.push(normalizedRes);
-              if (normalizedRes.obra) {
-                recordSubtreeObra(folderCtx.parentSubtreeKey, normalizedRes.obra);
-              }
+              rawPdfItems.push({ pdfRes, folderCtx });
               continue;
             }
           } catch (err) {
@@ -1059,10 +1025,12 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
                 blankReport
               );
               if (imageDataUrl) {
-                parsedCroquisImages.push({ meta: croquisPdfMeta, imageDataUrl, metadataPatch });
-                if (croquisPdfMeta.obraNombre) {
-                  recordSubtreeObra(folderCtx.parentSubtreeKey, croquisPdfMeta.obraNombre);
-                }
+                rawCroquisItems.push({
+                  meta: croquisPdfMeta,
+                  imageDataUrl,
+                  metadataPatch,
+                  folderCtx,
+                });
               }
             } catch (err) {
               console.error(`Error leyendo croquis PDF ${file.name}`, err);
@@ -1071,7 +1039,149 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
         }
       }
 
-      // 2. Apply parsed PDFs
+      // Compute folder-wide / single-explicit Obra context
+      const explicitObraNames = new Set<string>();
+      const folderObraNames = new Set<string>();
+      for (const { relativePath } of validItems) {
+        const ctx = inferFolderContextFromPath(relativePath);
+        if (ctx.folderObra) folderObraNames.add(ctx.folderObra);
+      }
+      for (const item of rawStructureItems) {
+        const n = item.parsedObra.nombre.trim().toUpperCase();
+        if (n && n !== 'OBRA IMPORTADA') explicitObraNames.add(n);
+      }
+      for (const item of rawPdfItems) {
+        const n = (item.pdfRes.obra || '').trim().toUpperCase();
+        if (n && n !== 'OBRA IMPORTADA') explicitObraNames.add(n);
+      }
+      for (const item of rawCroquisItems) {
+        if (item.meta.obraExplicit && item.meta.obraNombre) {
+          explicitObraNames.add(item.meta.obraNombre.trim().toUpperCase());
+        }
+      }
+      for (const item of rawBaseCarItems) {
+        if (item.obraExplicit && item.obraNombre) {
+          explicitObraNames.add(item.obraNombre.trim().toUpperCase());
+        }
+      }
+      for (const item of logoItems) {
+        if (item.meta.explicitObraNombre) {
+          explicitObraNames.add(item.meta.explicitObraNombre.trim().toUpperCase());
+        }
+      }
+
+      const fixedObraNombre = scope?.fixedObraId
+        ? workingObras.find((o) => o.id === scope.fixedObraId)?.nombre || ''
+        : '';
+      const singleExplicitObra =
+        explicitObraNames.size === 1 ? Array.from(explicitObraNames)[0] : '';
+      const singleFolderObra =
+        folderObraNames.size === 1 ? Array.from(folderObraNames)[0] : '';
+
+      const resolveBatchFallbackObra = (
+        folderCtx: ReturnType<typeof inferFolderContextFromPath>,
+        filenameFallback = ''
+      ): string => {
+        if (scope?.fallbackObraNombre) return scope.fallbackObraNombre;
+        if (fixedObraNombre) return fixedObraNombre;
+        // When only one explicit Obra exists in a single folder (or flat file drop), prefer it over generic folder names
+        if (folderObraNames.size <= 1 && singleExplicitObra) return singleExplicitObra;
+        if (folderCtx.folderObra) return folderCtx.folderObra;
+        if (singleExplicitObra) return singleExplicitObra;
+        if (singleFolderObra) return singleFolderObra;
+        if (selectedObra?.nombre) return selectedObra.nombre;
+        return filenameFallback;
+      };
+
+      // 2a. Apply Control Sheets FIRST, then Cover forms (so Carátula descriptions from the control sheet lead)
+      const orderedStructures = [
+        ...rawStructureItems.filter((s) => s.isControlSheet),
+        ...rawStructureItems.filter((s) => !s.isControlSheet),
+      ];
+
+      for (const { file, parsedObra, isControlSheet, folderCtx } of orderedStructures) {
+        const stemFallback = file.name
+          .replace(/\.[^.]+$/, '')
+          .replace(/_[0-9a-f]{8}$/i, '')
+          .replace(/[_-]+/g, ' ')
+          .trim()
+          .toUpperCase();
+        const explicitName =
+          parsedObra.nombre && parsedObra.nombre !== 'OBRA IMPORTADA'
+            ? parsedObra.nombre.trim().toUpperCase()
+            : '';
+        const resolvedName =
+          explicitName || resolveBatchFallbackObra(folderCtx, stemFallback) || 'OBRA IMPORTADA';
+        const normalizedStruct: ObraItem = { ...parsedObra, nombre: resolvedName };
+
+        let targetIdx = -1;
+        if (scope?.fixedObraId) {
+          targetIdx = workingObras.findIndex((o) => o.id === scope.fixedObraId);
+        }
+        if (targetIdx === -1) {
+          targetIdx = workingObras.findIndex(
+            (o) => o.nombre.trim().toUpperCase() === normalizedStruct.nombre.trim().toUpperCase()
+          );
+        }
+
+        if (targetIdx !== -1) {
+          const prevLetters = new Set(
+            workingObras[targetIdx].caratulas.map((c) => c.letra.trim().toUpperCase())
+          );
+          const prevCount = workingObras[targetIdx].caratulas.reduce(
+            (acc, c) => acc + c.piezas.length,
+            0
+          );
+          const merged = mergeParsedObraStructure(workingObras[targetIdx], normalizedStruct);
+          const nextCount = merged.caratulas.reduce((acc, c) => acc + c.piezas.length, 0);
+          if (nextCount > prevCount) {
+            addedPiezasCount += nextCount - prevCount;
+          }
+          workingObras[targetIdx] = merged;
+          touchedObraIds.add(merged.id);
+          for (const pc of normalizedStruct.caratulas) {
+            const pLetter = pc.letra.trim().toUpperCase();
+            const mc = merged.caratulas.find((c) => c.letra.trim().toUpperCase() === pLetter);
+            if (mc) touchedCaratulaIds.add(mc.id);
+            if (!prevLetters.has(pLetter)) {
+              createdCaratulas.push(`${merged.nombre}-${pLetter}`);
+            }
+          }
+          if (!isControlSheet) configuredCaratulasCount++;
+          recordSubtreeObra(folderCtx.parentSubtreeKey, merged.nombre);
+        } else {
+          workingObras = [normalizedStruct, ...workingObras];
+          touchedObraIds.add(normalizedStruct.id);
+          createdObras.push(normalizedStruct.nombre);
+          for (const pc of normalizedStruct.caratulas) {
+            touchedCaratulaIds.add(pc.id);
+            addedPiezasCount += pc.piezas.length;
+            createdCaratulas.push(`${normalizedStruct.nombre}-${pc.letra.trim().toUpperCase()}`);
+          }
+          if (!isControlSheet) configuredCaratulasCount++;
+          recordSubtreeObra(folderCtx.parentSubtreeKey, normalizedStruct.nombre);
+        }
+      }
+
+      // 2b. Apply parsed Planilla PDFs
+      const parsedPdfs: ParsedPdfPlanillaResult[] = rawPdfItems.map(({ pdfRes, folderCtx }) => {
+        const fbCar =
+          scope?.fallbackCaratulaLetra ||
+          folderCtx.folderCaratula ||
+          selectedCaratula?.letra ||
+          selectedObra?.caratulas[0]?.letra ||
+          'A';
+        const resolvedObra = pdfRes.obra || resolveBatchFallbackObra(folderCtx, '');
+        if (resolvedObra) {
+          recordSubtreeObra(folderCtx.parentSubtreeKey, resolvedObra);
+        }
+        return {
+          ...pdfRes,
+          obra: resolvedObra,
+          caratula: pdfRes.caratula || fbCar,
+        };
+      });
+
       if (parsedPdfs.length > 0) {
         const pdfOutcome = applyImportedPdfsToObras(workingObras, parsedPdfs, scope);
         workingObras = pdfOutcome.updatedObras;
@@ -1098,6 +1208,22 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       }
 
       // 3. Apply parsed Croquis images (and 1-page croquis PDFs)
+      const parsedCroquisImages = rawCroquisItems.map(
+        ({ meta, imageDataUrl, metadataPatch, folderCtx }) => {
+          const resolvedObra = meta.obraExplicit
+            ? meta.obraNombre
+            : resolveBatchFallbackObra(folderCtx, meta.obraNombre) || meta.obraNombre;
+          if (resolvedObra) {
+            recordSubtreeObra(folderCtx.parentSubtreeKey, resolvedObra);
+          }
+          return {
+            meta: { ...meta, obraNombre: resolvedObra },
+            imageDataUrl,
+            metadataPatch,
+          };
+        }
+      );
+
       if (parsedCroquisImages.length > 0) {
         const croquisOutcome = applyImportedCroquisImagesToObras(
           workingObras,
@@ -1124,6 +1250,15 @@ export const ObrasWorkspace: React.FC<ObrasWorkspaceProps> = ({
       }
 
       // 4. Apply explicit base carátula croquis (e.g. caratula-A.png / plano-B.pdf)
+      const caratulaBaseItems = rawBaseCarItems.map(({ folderCtx, ...rest }) => {
+        const resolvedObra = rest.obraExplicit
+          ? rest.obraNombre
+          : resolveBatchFallbackObra(folderCtx, rest.obraNombre) || rest.obraNombre;
+        if (resolvedObra) {
+          recordSubtreeObra(folderCtx.parentSubtreeKey, resolvedObra);
+        }
+        return { ...rest, obraNombre: resolvedObra };
+      });
       for (const baseCar of caratulaBaseItems) {
         let obraIdx = -1;
         if (scope?.fixedObraId && !baseCar.obraExplicit) {
